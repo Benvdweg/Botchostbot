@@ -528,3 +528,7 @@ body.night .panel .chronicle { border-left-color: var(--line); }
 .ai-status progress::-webkit-progress-bar { background: var(--field); }
 .ai-status progress::-webkit-progress-value { background: var(--oxblood); }
 .ai-status progress::-moz-progress-bar { background: var(--oxblood); }
+
+/* Which build is running, next to the name (and in the corner of the home screen). */
+.version { font: .85rem "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif; font-variant-numeric: lining-nums; color: var(--muted); letter-spacing: .03em; white-space: nowrap; }
+.home-version { position: absolute; top: 14px; left: 20px; }

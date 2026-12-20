@@ -7,6 +7,7 @@ import { startHost, joinHost, isLocal } from './net.js';
 import { loadAll } from './loader.js';
 import { icon, roman, skyline } from './icons.js';
 import { BROWSER_MODELS, LOCAL_DEFAULTS } from './brain.js';
+import { VERSION } from './version.js';
 
 let view = null;
 let conn = null; // host: local connection to its own Room; others: connection to the host's phone
@@ -315,7 +316,8 @@ function phaseCurtain() {
 // ---------- screens ----------
 
 function homeScreen() {
-  return `<div class="home">
+  return `<div class="home-version">${versionTag()}</div>
+  <div class="home">
     <div class="emblem" aria-hidden="true">${icon('moon', 'emblem-moon')}${skyline('emblem-town')}</div>
     ${title('Botc Host Bot')}
     <div class="panel stack home-card">
@@ -534,6 +536,12 @@ function storytellerSheet() {
   </section></div>`;
 }
 
+/** "v0.1.0 · 3f2a9c1": which build is running. Changes with every deploy. */
+function versionTag() {
+  const built = VERSION.built ? new Date(VERSION.built).toLocaleString() : 'not built';
+  return `<span class="version" title="Built ${esc(built)}">v${esc(VERSION.version)}${VERSION.commit ? ` · ${esc(VERSION.commit)}` : ''}</span>`;
+}
+
 /** The bar across the top: the phase, the room, and the host's controls. */
 function topBar() {
   const ph = view?.phase;
@@ -547,7 +555,7 @@ function topBar() {
   const leave = saved()?.room && (view || saved()?.playerId)
     ? `<button class="small quiet" data-action="leave" title="${room ? 'End the game for everyone' : 'Leave the game'}">${icon('door')}${room ? 'Close room' : 'Leave'}</button>` : '';
   return `<header class="topbar">
-    <div class="tb-brand">${icon('tower')}<span>Botc Host Bot</span>${isLocal ? '<span class="tag" title="Local test mode">test</span>' : ''}</div>
+    <div class="tb-brand">${icon('tower')}<span>Botc Host Bot</span>${versionTag()}${isLocal ? '<span class="tag" title="Local test mode">test</span>' : ''}</div>
     <div class="tb-phase">${phase ? `${icon(phaseIcon)}<span>${numerals(phase)}</span>` : ''}</div>
     <div class="tb-actions">${statusBar()}${hostDay}${log}${code}${leave}</div>
   </header>`;
