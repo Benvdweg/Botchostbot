@@ -93,7 +93,11 @@ Rules:
 - **No entrance animations on things that redraw on every update** (they replay each time and look faded).
   Looping animations (a blinking outline, breathing) are fine; one-off effects go outside `#app` (like the phase title card).
 - Respect `prefers-reduced-motion`.
-- Must work on a phone: big buttons, no hover-only things, works without internet in `?local` mode.
+- **Made for a full screen** (laptop or tablet): a top bar with the phase and host controls, and screens laid out in columns
+  that use the whole window (day: you | the town | the talk). Below 980px the columns stack, so a phone still works.
+- **Few words.** Labels, not sentences: "Nominate", not "Tap here to nominate someone". No instructions the screen already
+  makes obvious. A longer explanation, if really needed, goes in a `title` tooltip.
+- Works without internet in `?local` mode.
 
 ## 6. Bots
 

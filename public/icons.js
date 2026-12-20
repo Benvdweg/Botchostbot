@@ -21,6 +21,10 @@ const PATHS = {
   warn: '<path d="M12 3 2 20h20zM12 10v4.5M12 17h.01"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   minus: '<path d="M5 12h14"/>',
+  up: '<path d="M6 15l6-6 6 6"/>',
+  down: '<path d="M6 9l6 6 6-6"/>',
+  close: '<path d="M6 6l12 12M18 6 6 18"/>',
+  door: '<path d="M13 4H5v16h8M9 12h11M17 9l3 3-3 3"/>',
   bell: '<path d="M6 17V11a6 6 0 0 1 12 0v6l2 2H4zM10 21h4"/>',
 };
 
