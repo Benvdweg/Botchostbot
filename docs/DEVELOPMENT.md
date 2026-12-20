@@ -81,7 +81,8 @@ Rules:
   in `ui` (like `ui.guesses`, `ui.scriptId`) or it gets lost. Don't redraw under an open dropdown.
 - Every action button sends one message; the host answers with the new state or an error toast.
 - Player-facing text is plain, short English. No ids, no stack traces.
-- **One look: a candlelit clocktower** (brass, parchment and ink by day; moonlight by night).
+- **One look: a flat clocktower** (ink, brass and parchment by day; deep blue by night).
+  - **No gradients, glows, box/text shadows or blur.** Solid colours only; depth comes from thin frame lines and borders.
   - Icons come from `public/icons.js` (`icon('moon')`), never emoji. Add a new line icon there if needed.
   - Colours, fonts and shadows come from the CSS variables in `style.css` (`--gold`, `--parch`, `--display`, …), not one-off values.
   - Characters are shown as tokens (`token(c)`), day/night numbers in Roman numerals (`roman(n)`).
