@@ -8,7 +8,7 @@ import { build } from './build.js';
 
 const root = path.join(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'), '_site');
 const PORT = Number(process.env.PORT ?? 3000);
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml' };
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.ttf': 'font/ttf', '.txt': 'text/plain; charset=utf-8' };
 
 await build();
 http.createServer(async (req, res) => {

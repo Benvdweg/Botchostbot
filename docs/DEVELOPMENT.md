@@ -81,14 +81,17 @@ Rules:
   in `ui` (like `ui.guesses`, `ui.scriptId`) or it gets lost. Don't redraw under an open dropdown.
 - Every action button sends one message; the host answers with the new state or an error toast.
 - Player-facing text is plain, short English. No ids, no stack traces.
-- **One look: a flat clocktower** (ink, brass and parchment by day; deep blue by night).
+- **One look: a medieval town, flat.** Parchment sheets on soot with oxblood buttons by day; slate and moonlight by night.
+  - Fonts are bundled in `public/fonts/` (OFL licensed): Grenze Gotisch (gothic) for headings, names and buttons;
+    IM Fell English for text. Never set all-caps or Roman numerals in the gothic font (unreadable): use `numerals()` / the serif.
+  - Colours come from the context variables in `style.css` (`--surface`, `--text`, `--heading`, `--accent` …), which switch
+    automatically on parchment (`.panel`), at night and in the vote; don't hard-code colours per element.
   - **No gradients, glows, box/text shadows or blur.** Solid colours only; depth comes from thin frame lines and borders.
   - Icons come from `public/icons.js` (`icon('moon')`), never emoji. Add a new line icon there if needed.
-  - Colours, fonts and shadows come from the CSS variables in `style.css` (`--gold`, `--parch`, `--display`, …), not one-off values.
   - Characters are shown as tokens (`token(c)`), day/night numbers in Roman numerals (`roman(n)`).
-  - Panels are framed sheets with small radii; brass (`primary`) for the main action on a screen, one per screen where possible.
+  - Panels are framed parchment sheets; oxblood (`primary`) for the main action on a screen, one per screen where possible.
 - **No entrance animations on things that redraw on every update** (they replay each time and look faded).
-  Looping animations (glow, pulse) are fine; one-off effects go outside `#app` (like the phase title card).
+  Looping animations (a blinking outline, breathing) are fine; one-off effects go outside `#app` (like the phase title card).
 - Respect `prefers-reduced-motion`.
 - Must work on a phone: big buttons, no hover-only things, works without internet in `?local` mode.
 

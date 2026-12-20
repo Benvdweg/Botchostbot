@@ -24,6 +24,15 @@ const PATHS = {
   bell: '<path d="M6 17V11a6 6 0 0 1 12 0v6l2 2H4zM10 21h4"/>',
 };
 
+// A flat silhouette of the town: houses, a church and the clocktower (with its clock cut out).
+const SKYLINE = 'M0 90V66h10v-8l8-8 8 8v8h6V54h4v-6h4v6h4v16h8V52l12-12 12 12v16h8v-8l6-6 6 6v12h8V56l14-14 14 14v16h4V40h4V30l4-8 4 8v10h4v32h8v-10l8-6 8 6v8h6V30h4v-8L200 0l14 22v8h4v40h8V58l10-10 10 10v10h8V50h4v-6h4v6h4v22h8V56l12-12 12 12v14h8v-8l8-8 8 8v6h8V48l8-8 8 8v22h8V60l8-8 8 8v6h8V56h4v-6h4v6h4v8h10v26z'
+  + 'M194 46a6 6 0 1 0 12 0a6 6 0 1 0-12 0zM60 56h4v7h-4zM124 58h4v9h-4zM142 44h4v7h-4zM196 62h8v8h-8zM282 58h4v8h-4zM336 52h4v7h-4z';
+
+/** The town skyline as a flat SVG, filled with the current colour. */
+export function skyline(cls = '') {
+  return `<svg class="skyline ${cls}" viewBox="0 0 400 90" preserveAspectRatio="xMidYMax meet" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="${SKYLINE}"/></svg>`;
+}
+
 /** An inline icon: icon('moon'), icon('skull', 'seat-icon'). */
 export function icon(name, cls = '') {
   return `<svg class="icon ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${PATHS[name] ?? ''}</svg>`;

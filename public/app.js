@@ -5,7 +5,7 @@ const toastEl = document.getElementById('toast');
 import { Room } from './room.js';
 import { startHost, joinHost, isLocal } from './net.js';
 import { loadAll } from './loader.js';
-import { icon, roman } from './icons.js';
+import { icon, roman, skyline } from './icons.js';
 
 let view = null;
 let conn = null; // host: local connection to its own Room; others: connection to the host's phone
@@ -157,8 +157,11 @@ const teamLabel = { townsfolk: 'Townsfolk', outsider: 'Outsider', minion: 'Minio
 const initials = (name) => String(name ?? '?').trim().split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
 
 /** A heading with a small ornament underneath. */
+/** Roman numerals at the end of a gothic heading are set in the plain serif: in blackletter "I" looks like "J" or "D". */
+const numerals = (html) => html.replace(/ ([IVXLC]+)$/, ' <span class="num">$1</span>');
+
 const title = (text, { iconName = null, sub = '' } = {}) => `<header class="title">
-    ${iconName ? icon(iconName, 'title-icon') : ''}<h1>${text}</h1>${sub ? `<p class="title-sub">${sub}</p>` : ''}
+    ${iconName ? icon(iconName, 'title-icon') : ''}<h1>${numerals(text)}</h1>${sub ? `<p class="title-sub">${sub}</p>` : ''}
     <div class="rule" aria-hidden="true"><span></span></div>
   </header>`;
 
@@ -264,7 +267,7 @@ function chronicle(items, { newestFirst = true, id = '', full = false } = {}) {
     groups.at(-1).lines.push(l.text);
   }
   if (newestFirst) groups.reverse();
-  const html = groups.map((g) => `<h4 class="chron-when">${esc(romanWhen(g.when))}</h4>${g.lines.map((t) => `<p>${esc(t)}</p>`).join('')}`).join('');
+  const html = groups.map((g) => `<h4 class="chron-when">${numerals(esc(romanWhen(g.when)))}</h4>${g.lines.map((t) => `<p>${esc(t)}</p>`).join('')}`).join('');
   return `<div class="chronicle ${full ? 'full' : ''}" ${id ? `id="${id}"` : ''}>${html || '<p class="muted">Nothing yet.</p>'}</div>`;
 }
 /** "Night 3" → "Night III". */
@@ -306,7 +309,7 @@ function phaseCurtain() {
       ? { cls: 'day', icon: 'sun', head: `Day ${roman(view.dayNumber)}`, sub: 'Dawn breaks over the town' }
       : { cls: view.winner === 'good' ? 'day' : 'night', icon: view.winner === 'good' ? 'sun' : 'skull', head: view.winner === 'good' ? 'Good wins' : 'Evil wins', sub: 'The game is over' };
   document.querySelector('.curtain')?.remove();
-  document.body.insertAdjacentHTML('beforeend', `<div class="curtain ${card.cls}" aria-hidden="true">${icon(card.icon, 'curtain-icon')}<div class="curtain-head">${card.head}</div><div class="curtain-sub">${card.sub}</div></div>`);
+  document.body.insertAdjacentHTML('beforeend', `<div class="curtain ${card.cls}" aria-hidden="true">${icon(card.icon, 'curtain-icon')}<div class="curtain-head">${numerals(card.head)}</div><div class="curtain-sub">${card.sub}</div>${skyline('curtain-town')}</div>`);
   const el = document.querySelector('.curtain');
   setTimeout(() => el.remove(), 2700); // also when animations are switched off
 }
@@ -315,7 +318,7 @@ function phaseCurtain() {
 
 function homeScreen() {
   return `<div class="home">
-    <div class="emblem" aria-hidden="true">${icon('tower', 'emblem-tower')}${icon('moon', 'emblem-moon')}</div>
+    <div class="emblem" aria-hidden="true">${icon('moon', 'emblem-moon')}${skyline('emblem-town')}</div>
     ${title('Botc Host Bot', { sub: "A Storyteller in everyone's pocket" })}
     <p class="lede">Sit together. Keep your phone hidden at night. The phone that creates the game is the host, and must stay open.</p>
     <div class="panel stack">
@@ -668,4 +671,5 @@ const s0 = saved();
 if (s0?.host && s0.playerId) resumeHost(s0);
 else if (s0?.playerId) connectTo(s0.room, { t: 'rejoin', playerId: s0.playerId, token: s0.token }, { quiet: true });
 else save(null);
+document.getElementById('town').innerHTML = skyline(); // the town along the bottom of every screen
 render();
