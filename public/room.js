@@ -20,13 +20,15 @@ export class Room {
     this.game = null;
     this.conns = new Map(); // playerId -> Set<conn>
     this.botTimer = null;
+    this.dayTimer = null;
+    this.dayMinutes = 0; // length of each day chosen in the lobby; 0 = no time limit
   }
 
   // ---------- saving (so the host can reload the page) ----------
 
   save() {
     try {
-      store().setItem(SAVE_KEY, JSON.stringify({ code: this.code, players: this.players, hostId: this.hostId, game: this.game?.toJSON() ?? null }));
+      store().setItem(SAVE_KEY, JSON.stringify({ code: this.code, players: this.players, hostId: this.hostId, dayMinutes: this.dayMinutes, game: this.game?.toJSON() ?? null }));
     } catch {}
   }
   static load(characters, scripts) {
@@ -36,6 +38,7 @@ export class Room {
       const r = new Room(d.code, characters, scripts);
       r.players = d.players;
       r.hostId = d.hostId;
+      r.dayMinutes = d.dayMinutes ?? 0;
       r.game = d.game ? Game.fromJSON(d.game, characters) : null;
       return r;
     } catch (e) {
@@ -85,6 +88,7 @@ export class Room {
       return {
         ...base,
         phase: 'lobby',
+        dayMinutes: this.dayMinutes,
         characters: Object.values(this.characters).map((c) => ({ id: c.id, name: c.name, team: c.team, ability: c.ability ?? '' })),
         scripts: this.scripts,
       };
@@ -95,11 +99,26 @@ export class Room {
   broadcast() {
     this.save();
     this.scheduleBots();
+    this.scheduleDayEnd();
     for (const [pid, set] of this.conns) {
       if (!this.players.some((p) => p.id === pid)) continue;
       const view = this.view(pid);
       for (const c of set) c.send({ t: 'state', view });
     }
+  }
+
+  /** End the day automatically when its time runs out. */
+  scheduleDayEnd() {
+    clearTimeout(this.dayTimer);
+    this.dayTimer = null;
+    const left = this.game?.dayTimeLeft();
+    if (left == null) return;
+    this.dayTimer = setTimeout(() => {
+      this.dayTimer = null;
+      if (this.game?.dayTimeLeft() !== 0) return this.scheduleDayEnd(); // time was added
+      try { this.game.timeUp(); } catch (e) { console.error(e); }
+      this.broadcast();
+    }, left + 50);
   }
 
   /** Bots act a moment after anything changes, so they feel like players. */
@@ -192,12 +211,20 @@ export class Room {
         if (g) throw new GameError('Already started.');
         const script = (msg.script ?? []).filter((id) => this.characters[id]);
         if (!script.length) throw new GameError('Pick some characters.');
-        const game = new Game({ players: this.players, characters: this.characters, script });
+        const game = new Game({ players: this.players, characters: this.characters, script, options: { dayMinutes: this.dayMinutes } });
         game.start(); // throws if the script cannot fill the teams
         this.game = game;
         break;
       }
       case 'addBot': hostOnly(); this.addBot(); break;
+      case 'dayMinutes': {
+        hostOnly();
+        if (g) throw new GameError('The game has already started.');
+        const m = Number(msg.minutes);
+        this.dayMinutes = Number.isFinite(m) ? Math.min(60, Math.max(0, m)) : 0;
+        break;
+      }
+      case 'addTime': hostOnly(); needGame(); g.addDayTime(Number(msg.minutes) * 60_000 || 60_000); break;
       case 'newGame': hostOnly(); this.game = null; break;
       case 'ack': needGame(); g.ack(playerId); break;
       case 'answer': needGame(); g.answer(playerId, msg.choice); break;

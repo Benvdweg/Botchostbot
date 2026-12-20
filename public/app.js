@@ -12,6 +12,7 @@ let room = null; // only on the host's phone
 let hostHandle = null;
 let status = '';
 let reconnectTimer = null;
+let dayDeadline = null; // local Date.now() when the day's time runs out, or null
 const ui = {
   selected: [], // players chosen in the current prompt
   mode: null, // null | 'nominate' | { ability: characterId }
@@ -44,7 +45,12 @@ function onServer(msg) {
   if (msg.t === 'joined') save({ ...saved(), room: msg.room, playerId: msg.playerId, token: msg.token });
   else if (msg.t === 'forget') leave(msg.message);
   else if (msg.t === 'error') toast(msg.message);
-  else if (msg.t === 'state') { view = msg.view; render(); }
+  else if (msg.t === 'state') {
+    view = msg.view;
+    // The host sends time left (not a clock time), so phones with a wrong clock still count down right.
+    dayDeadline = view.day?.timeLeft != null ? Date.now() + view.day.timeLeft : null;
+    render();
+  }
 }
 
 function send(msg) {
@@ -218,6 +224,24 @@ function log() {
   return `<div class="log">${items.map((l) => `<p><span class="when">${esc(l.when)}</span>${esc(l.text)}</p>`).join('') || '<p class="muted">Nothing yet.</p>'}</div>`;
 }
 
+// ---------- day timer ----------
+
+function timeText() {
+  const left = Math.max(0, Math.ceil((dayDeadline - Date.now()) / 1000));
+  return `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+}
+const timerClass = () => (dayDeadline - Date.now() <= 60_000 ? 'timer warn' : 'timer');
+const timer = () => (dayDeadline == null ? '' : `<span class="${timerClass()}" data-timer>⏱️ ${timeText()}</span>`);
+
+// Tick the countdown without redrawing the whole screen.
+setInterval(() => {
+  if (dayDeadline == null) return;
+  for (const el of document.querySelectorAll('[data-timer]')) {
+    el.textContent = `⏱️ ${timeText()}`;
+    el.className = timerClass();
+  }
+}, 250);
+
 // ---------- screens ----------
 
 function homeScreen() {
@@ -243,8 +267,12 @@ function lobbyScreen() {
       <select id="scriptSel">${v.scripts.map((s) => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('')}<option value="__all">All characters</option></select>
       ${['townsfolk', 'outsider', 'minion', 'demon'].map((t) => `<h3 class="team-${t}">${teamLabel[t]}</h3>${byTeam(t).map((c) => `<label class="row list-item"><input type="checkbox" data-char="${c.id}" ${ui.script.has(c.id) ? 'checked' : ''}><span class="grow"><b>${esc(c.name)}</b><br><span class="small muted">${esc(c.ability)}</span></span></label>`).join('') || '<p class="muted small">None yet.</p>'}`).join('')}
     </div>
+    <div class="panel row">
+      <label for="dayMinutes" class="grow">⏱️ Time per day</label>
+      <select id="dayMinutes" style="width:auto">${[0, 2, 3, 5, 8, 10, 12, 15, 20, 30].map((m) => `<option value="${m}" ${v.dayMinutes === m ? 'selected' : ''}>${m ? `${m} min` : 'No limit'}</option>`).join('')}</select>
+    </div>
     <button class="block" data-action="addBot" style="margin-bottom:8px">🤖 Add a bot</button>
-    <button class="primary block" data-action="start" ${v.lobby.length < 3 ? 'disabled' : ''}>Start game (${v.lobby.length} players)</button>` : '<p class="muted center">Waiting for the host to start…</p>';
+    <button class="primary block" data-action="start" ${v.lobby.length < 3 ? 'disabled' : ''}>Start game (${v.lobby.length} players)</button>` : `<p class="muted center">Waiting for the host to start…</p>${v.dayMinutes ? `<p class="muted center small">⏱️ Each day lasts ${v.dayMinutes} minutes.</p>` : ''}`;
   return `<p class="muted">Room code</p><div class="code">${esc(v.room)}</div>
     <p class="small muted">Others join at this same web address with the code. Seat order = order around the table.</p>
     <div class="panel">${playersHtml}</div>${scriptHtml}`;
@@ -296,12 +324,13 @@ function townTab() {
     actionHtml = `<div class="stack">
       ${canNominate ? '<button class="primary block" data-action="nominate">Nominate someone</button>' : ''}
       ${d.actions.length ? `<details class="panel"><summary>Public abilities (use or bluff)</summary><div class="stack" style="margin-top:8px">${d.actions.map((a) => `<button class="block" data-action="ability" data-id="${a.characterId}">${esc(a.label)}</button>`).join('')}</div></details>` : ''}
+      ${view.isHost && dayDeadline != null ? '<div class="row"><button class="grow" data-action="addTime" data-min="1">⏱️ +1 min (host)</button><button class="grow" data-action="addTime" data-min="-1">−1 min</button></div>' : ''}
       ${view.isHost ? '<button class="danger block" data-action="endDay">End the day (host)</button>' : ''}
     </div>`;
   }
   const blockHtml = d.block ? `<p>⚖️ About to be executed: <b>${pname(d.block)}</b> (${d.blockVotes} votes)</p>` : '<p class="muted">Nobody is about to be executed.</p>';
   const alive = view.players.filter((p) => p.alive).length;
-  const circle = ui.mode ? '' : seatCircle({ center: `<b>Day ${view.dayNumber}</b><br><span class="small muted">${alive} alive · ${d.threshold} votes to execute</span>` });
+  const circle = ui.mode ? '' : seatCircle({ center: `<b>Day ${view.dayNumber}</b>${dayDeadline != null ? `<br>${timer()}` : ''}<br><span class="small muted">${alive} alive · ${d.threshold} votes to execute</span>` });
   return `${circle}${voteBlock()}${actionHtml}<div class="panel">${blockHtml}</div>${chatPanel()}<h2>What happened</h2>${log()}`;
 }
 
@@ -343,7 +372,7 @@ function charactersTab() {
 function dayScreen() {
   const tabs = [['town', 'Town'], ['me', 'Me'], ['chars', 'Characters']];
   const content = ui.tab === 'me' ? meTab() : ui.tab === 'chars' ? charactersTab() : townTab();
-  return `<h1>☀️ Day ${view.dayNumber}</h1>
+  return `<h1 class="row"><span class="grow">☀️ Day ${view.dayNumber}</span>${timer()}</h1>
     ${view.you.alive ? '' : '<p class="muted">You are dead. You can still talk, and you have ' + (view.you.ghostVote ? 'one ghost vote left.' : 'no votes left.') + '</p>'}
     <div class="tabs">${tabs.map(([k, l]) => `<button class="${ui.tab === k ? 'active' : ''}" data-action="tab" data-id="${k}">${l}</button>`).join('')}</div>${content}`;
 }
@@ -420,6 +449,8 @@ app.addEventListener('change', (e) => {
   const t = e.target;
   if (t.dataset.char) {
     t.checked ? ui.script.add(t.dataset.char) : ui.script.delete(t.dataset.char);
+  } else if (t.id === 'dayMinutes') {
+    send({ t: 'dayMinutes', minutes: Number(t.value) });
   } else if (t.id === 'scriptSel') {
     const s = view.scripts.find((x) => x.id === t.value);
     ui.script = new Set(s ? s.characters : view.characters.map((c) => c.id));
@@ -473,6 +504,7 @@ app.addEventListener('click', (e) => {
     case 'cancel': ui.mode = null; ui.selected = []; return render();
     case 'vote': return send({ t: 'vote', yes: el.dataset.yes === '1' });
     case 'closeVote': return send({ t: 'closeVote' });
+    case 'addTime': return send({ t: 'addTime', minutes: Number(el.dataset.min) });
     case 'endDay': if (confirm('End the day? If someone is about to be executed, they die.')) send({ t: 'endDay' }); return;
     case 'saveBluff': return send({ t: 'bluff', character: document.getElementById('bluffChar').value, backup: document.getElementById('bluffBackup').checked });
     case 'newGame': return send({ t: 'newGame' });

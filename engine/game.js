@@ -14,7 +14,7 @@ export class Game {
    * @param {Record<string, object>} o.characters  all character definitions by id
    * @param {string[]} [o.script]  ids of the characters that may appear
    * @param {() => number} [o.rng]
-   * @param {object} [o.options]
+   * @param {object} [o.options]  demonBluffCount; dayMinutes (length of each day, 0 = no time limit)
    */
   constructor({ players, characters, script, rng = Math.random, options = {} }) {
     this.rng = rng;
@@ -386,6 +386,8 @@ export class Game {
       blockVotes: 0,
       executionOccurred: false,
       endedWithoutExecution: false,
+      // When the day's time runs out (ms since epoch), or null for no time limit.
+      endsAt: this.options.dayMinutes > 0 ? Date.now() + this.options.dayMinutes * 60_000 : null,
     };
     this.checkWin();
   }
@@ -537,6 +539,26 @@ export class Game {
     if (!this.winner) this.startNight();
   }
 
+  /** Milliseconds left in the day, or null when there is no time limit. */
+  dayTimeLeft(now = Date.now()) {
+    if (this.phase !== 'day' || !this.day?.endsAt) return null;
+    return Math.max(0, this.day.endsAt - now);
+  }
+
+  /** Give the day more (or less) time. */
+  addDayTime(ms) {
+    this.requireDay();
+    if (!this.day.endsAt) throw new GameError('This day has no time limit.');
+    this.day.endsAt = Math.max(Date.now(), this.day.endsAt + ms);
+  }
+
+  /** The day's time has run out: the day ends as if the host ended it. */
+  timeUp() {
+    this.requireDay();
+    this.announce("Time's up!");
+    this.endDay();
+  }
+
   /** Day abilities that this player can use or claim to use right now. */
   dayActions(p) {
     if (this.phase !== 'day') return [];
@@ -664,6 +686,7 @@ export class Game {
         block: d.block,
         blockVotes: d.blockVotes,
         threshold: this.threshold(),
+        timeLeft: this.dayTimeLeft(), // ms; the phone counts down from when it receives this
         vote: d.vote && {
           nominator: d.vote.nominator,
           nominee: d.vote.nominee,

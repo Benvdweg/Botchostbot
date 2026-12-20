@@ -89,3 +89,9 @@ button.seat:disabled { opacity: .35; }
 /* ---- storyteller log ---- */
 .st-log { max-height: none; }
 .st-log h3 { margin: 14px 0 4px; }
+
+/* Day timer */
+.timer { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--accent); white-space: nowrap; }
+h1 .timer { font-size: 1.3rem; }
+.timer.warn { color: var(--evil); animation: pulse 1s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: .55; } }

@@ -12,7 +12,8 @@ Everyone sits together and talks as usual. The phones do the Storyteller's job:
   deaths, and false info for drunk/poisoned players.
 * **Evil bluffs**: evil players can tell the app which character they're claiming.
   When a drunk/poisoned player gets false info, the app backs up that bluff where it can.
-* **The day**: nominations, voting (with ghost votes), executions, and public "claim" abilities
+* **The day**: a countdown timer (the host picks the time per day in the lobby, and can add or take away a minute;
+  when time runs out the day ends), nominations, voting (with ghost votes), executions, and public "claim" abilities
   that anyone can use — or fake.
 * **Win conditions**, and the full grimoire revealed at the end.
 * **Table talk**: a chat on the day screen.

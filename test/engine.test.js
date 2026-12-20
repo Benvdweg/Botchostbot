@@ -235,3 +235,23 @@ test('a player nominates at most once a day, and is nominated at most once a day
   assert.equal(g.phase, 'day');
   assert.doesNotThrow(() => g.nominate('p2', 'p3'), 'new day, new nominations');
 });
+
+test('day timer: time per day, shown in the view, time can be added, time up ends the day', () => {
+  const g = fixedGame(['shade', 'venomist', 'guard', 'witness', 'villager'], { options: { dayMinutes: 5 } });
+  g.start(); ackAll(g); playChoices(g); ackAll(g);
+  assert.equal(g.phase, 'day');
+  const left = g.viewFor('p2').day.timeLeft;
+  assert.ok(left > 4.9 * 60_000 && left <= 5 * 60_000, `time left ${left}`);
+  g.addDayTime(60_000);
+  assert.ok(g.dayTimeLeft() > 5.9 * 60_000);
+  assert.equal(g.dayTimeLeft(g.day.endsAt + 1), 0);
+  g.timeUp();
+  assert.equal(g.phase, 'night');
+  assert.ok(g.publicLog.some((l) => l.text === "Time's up!"));
+  assert.equal(g.dayTimeLeft(), null, 'no timer at night');
+
+  const free = fixedGame(['shade', 'venomist', 'guard', 'witness', 'villager']);
+  free.start(); ackAll(free); playChoices(free); ackAll(free);
+  assert.equal(free.viewFor('p2').day.timeLeft, null, 'no time limit by default');
+  assert.throws(() => free.addDayTime(60_000), /no time limit/);
+});
