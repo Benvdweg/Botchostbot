@@ -2,6 +2,8 @@
 // other phones send it messages, and it sends each phone its own view of the game.
 import { Game, GameError } from './engine/game.js';
 import { botStep, BOT_NAMES } from './bots.js';
+import { AiBots } from './aiBots.js';
+import { Brain } from './brain.js';
 
 const SAVE_KEY = 'botc-host-room';
 const store = () => (new URLSearchParams(location.search).has('local') ? sessionStorage : localStorage);
@@ -22,13 +24,32 @@ export class Room {
     this.botTimer = null;
     this.dayTimer = null;
     this.dayMinutes = 0; // length of each day chosen in the lobby; 0 = no time limit
+    this.aiConfig = null; // AI bots: { mode: 'browser', model } | { mode: 'local', url, model } | null for simple bots
+    this.ai = null; // AiBots, while an AI model is chosen
+  }
+
+  /** Switch the bots to an AI model (or back to simple bots with null). Loading runs in the background. */
+  setAi(config) {
+    this.ai?.brain.unload();
+    this.ai = null;
+    this.aiConfig = config?.mode ? config : null;
+    if (!this.aiConfig) return;
+    let lastShown = 0;
+    const brain = new Brain(this.aiConfig, (st) => {
+      // Download progress comes many times a second: show it at most twice a second.
+      if (st.state === 'loading' && Date.now() - lastShown < 500) return;
+      lastShown = Date.now();
+      this.broadcast();
+    });
+    this.ai = new AiBots(brain);
+    brain.load();
   }
 
   // ---------- saving (so the host can reload the page) ----------
 
   save() {
     try {
-      store().setItem(SAVE_KEY, JSON.stringify({ code: this.code, players: this.players, hostId: this.hostId, dayMinutes: this.dayMinutes, game: this.game?.toJSON() ?? null }));
+      store().setItem(SAVE_KEY, JSON.stringify({ code: this.code, players: this.players, hostId: this.hostId, dayMinutes: this.dayMinutes, aiConfig: this.aiConfig, game: this.game?.toJSON() ?? null }));
     } catch {}
   }
   static load(characters, scripts) {
@@ -40,6 +61,7 @@ export class Room {
       r.hostId = d.hostId;
       r.dayMinutes = d.dayMinutes ?? 0;
       r.game = d.game ? Game.fromJSON(d.game, characters) : null;
+      if (d.aiConfig) r.setAi(d.aiConfig);
       return r;
     } catch (e) {
       console.error('Could not restore room', e);
@@ -83,6 +105,8 @@ export class Room {
       isHost: playerId === this.hostId,
       host: this.hostId,
       lobby: this.players.map((p) => ({ id: p.id, name: p.name, bot: !!p.bot, online: !!p.bot || (this.conns.get(p.id)?.size ?? 0) > 0 })),
+      // Which model plays the bots, and whether it's ready: only the host sees this.
+      ai: playerId === this.hostId && this.aiConfig ? { ...this.aiConfig, status: this.ai?.brain.status } : null,
     };
     if (!this.game) {
       return {
@@ -129,7 +153,10 @@ export class Room {
     this.botTimer = setTimeout(() => {
       this.botTimer = null;
       if (!this.game) return;
-      const r = botStep(this.game, bots);
+      // An AI model plays the bots once it's ready; until then (or without one) the simple bots do.
+      const r = this.ai?.brain.ready
+        ? this.ai.step(this.game, bots, (changed) => (changed ? this.broadcast() : this.scheduleBots()))
+        : botStep(this.game, bots);
       if (r.acted) this.broadcast();
       else if (r.wakeIn) this.botTimer = setTimeout(() => { this.botTimer = null; this.scheduleBots(); }, r.wakeIn);
     }, this.game.phase === 'day' ? 1500 + Math.random() * 2000 : 400 + Math.random() * 800); // slower by day, like talking
@@ -236,6 +263,16 @@ export class Room {
         break;
       }
       case 'addBot': hostOnly(); this.addBot(); break;
+      case 'ai': {
+        hostOnly();
+        const mode = ['browser', 'local'].includes(msg.mode) ? msg.mode : null;
+        const model = String(msg.model ?? '').trim().slice(0, 120);
+        const url = String(msg.url ?? '').trim().slice(0, 200);
+        if (mode === 'local' && !/^https?:\/\//.test(url)) throw new GameError('The model app address must start with http:// or https://');
+        if (mode && !model) throw new GameError('Choose a model.');
+        this.setAi(mode ? { mode, model, ...(mode === 'local' ? { url } : {}) } : null);
+        break;
+      }
       case 'botTakeOver': hostOnly(); needGame(); this.botTakeOver(msg.playerId, 'The host let a bot take over your seat.'); break;
       case 'dayMinutes': {
         hostOnly();

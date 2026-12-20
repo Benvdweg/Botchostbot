@@ -44,7 +44,7 @@ function choosePlayers(game, me, prompt, rnd) {
   return chosen;
 }
 
-function answerFor(game, me, prompt, rnd) {
+export function answerFor(game, me, prompt, rnd) {
   switch (prompt.type) {
     case 'choosePlayers': return choosePlayers(game, me, prompt, rnd);
     case 'chooseCharacter': return pick(prompt.options ?? game.script, rnd);
@@ -54,7 +54,7 @@ function answerFor(game, me, prompt, rnd) {
   }
 }
 
-function wantsToVote(game, me, nominee, rnd) {
+export function wantsToVote(game, me, nominee, rnd) {
   if (nominee.id === me.id) return false;
   const mad = (anger(game, me)[nominee.id]?.score ?? 0) >= 2;
   if (!me.alive) return mad && rnd() < 0.5; // save the ghost vote for someone worth it
@@ -183,6 +183,14 @@ function angriest(game, bots) {
   return best;
 }
 
+/** Characters an evil bot can safely claim: the Demon's bluffs if there are any, else any good character nobody evil claims yet. */
+export function bluffOptions(game) {
+  const taken = Object.values(game.bluffs).map((b) => b.character);
+  const good = game.script.filter((c) => ['townsfolk', 'outsider'].includes(game.def(c).team));
+  const options = (game.demonBluffs.length ? game.demonBluffs : good).filter((c) => !taken.includes(c));
+  return options.length ? options : good.filter((c) => !taken.includes(c));
+}
+
 /**
  * Let the bots do whatever they are waiting to do.
  * Returns { acted, wakeIn }: wakeIn = ms until a bot wants to act again although nothing changed.
@@ -204,10 +212,7 @@ export function botStep(game, botIds, rnd = Math.random, now = Date.now()) {
       else if (n.stage === 'choices' && n.prompts[id] && n.answers[id] === undefined) act(() => game.answer(id, answerFor(game, me, n.prompts[id], rnd)));
     } else if (game.phase === 'day') {
       if (me.alignment === 'evil' && !game.bluffs[id]) {
-        const taken = Object.values(game.bluffs).map((b) => b.character);
-        const good = game.script.filter((c) => ['townsfolk', 'outsider'].includes(game.def(c).team));
-        let options = (game.demonBluffs.length ? game.demonBluffs : good).filter((c) => !taken.includes(c));
-        if (!options.length) options = good.filter((c) => !taken.includes(c));
+        const options = bluffOptions(game);
         if (options.length) act(() => game.setBluff(id, pick(options, rnd), true));
       }
       const v = game.day?.vote;

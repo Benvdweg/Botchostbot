@@ -21,6 +21,17 @@ Everyone sits together and talks as usual. The phones do the Storyteller's job:
   By day they say their character and what they learnt in the chat (evil bots claim their bluff
   and make up false info for it), vote, and nominate — but only when they're angry about something
   (a clashing claim, their info pointing at you, you nominating them…), and they say why.
+* **AI bots** (optional): in the lobby the host can let a free, open AI model play the bots instead.
+  Each bot gets only its own seat's view of the game, talks in its own style, bluffs when evil, and
+  decides its night choices, nominations and votes. It runs on the host's computer; nothing goes online.
+  * *In this browser*: pick a model (Qwen 2.5 3B is the default, about 2.5 GB). It downloads once, then the
+    browser keeps it. Needs Chrome or Edge on a computer with a reasonable graphics card (WebGPU).
+  * *From a local app*: run [Ollama](https://ollama.com) (`ollama pull qwen2.5:7b`) or LM Studio and enter
+    its address (Ollama: `http://localhost:11434/v1`, LM Studio: `http://localhost:1234/v1`). Bigger models
+    play better. On the GitHub Pages site, let the app accept the site: Ollama needs
+    `OLLAMA_ORIGINS=https://beppep.github.io`, LM Studio needs CORS switched on; the browser may also ask
+    to allow access to local devices.
+  * If the model is still loading, fails or answers nonsense, the simple bots play for it, so the game never stalls.
 * **Storyteller log** 🕵️: everything that happens, secrets included (who is what, every choice, poison,
   protection, kills, bluffs). The host can open it any time as a cheat; everyone sees it when the game ends.
   (The host's phone *is* the game server, so the host can always see everything: pick a host you trust,

@@ -6,6 +6,7 @@ import { Room } from './room.js';
 import { startHost, joinHost, isLocal } from './net.js';
 import { loadAll } from './loader.js';
 import { icon, roman, skyline } from './icons.js';
+import { BROWSER_MODELS, LOCAL_DEFAULTS } from './brain.js';
 
 let view = null;
 let conn = null; // host: local connection to its own Room; others: connection to the host's phone
@@ -348,6 +349,7 @@ function lobbyScreen() {
         <button class="grow" data-action="addBot">${icon('automaton')}Add a bot</button>
         <select id="dayMinutes" class="auto" title="Time per day">${[0, 2, 3, 5, 8, 10, 12, 15, 20, 30].map((m) => `<option value="${m}" ${v.dayMinutes === m ? 'selected' : ''}>${m ? `${m} min days` : 'No time limit'}</option>`).join('')}</select>
       </div>
+      ${aiPanel(v.ai)}
       <button class="primary block big-btn" data-action="start" ${v.lobby.length < 3 ? 'disabled' : ''}>Begin</button>`
       : `<p class="waiting">${icon('hourglass')}Waiting for the host${v.dayMinutes ? ` · ${v.dayMinutes} min days` : ''}</p>`}
     </section>`;
@@ -361,6 +363,40 @@ function lobbyScreen() {
         <div class="pick-grid">${byTeam(t).map((c) => `<label class="pick" title="${esc(c.ability)}"><input type="checkbox" data-char="${c.id}" ${ui.script.has(c.id) ? 'checked' : ''}>${token(c, { size: 'token-small' })}<span>${esc(c.name)}</span></label>`).join('')}</div>` : '').join('')}
     </section>`;
   return `<div class="lobby-grid">${table}${script}</div>`;
+}
+
+/** Host: who plays the bots. Simple rules, or a free AI model on this computer. */
+function aiPanel(ai) {
+  const mode = ai?.mode ?? '';
+  const st = ai?.status;
+  const status = !st ? ''
+    : st.state === 'ready' ? `<p class="ai-status ok">${icon('automaton')}Ready</p>`
+      : st.state === 'error' ? `<p class="ai-status warn">${icon('warn')}${esc(st.text)}</p>`
+        : `<div class="ai-status"><progress max="1" value="${st.progress ?? 0}"></progress><span>${Math.round((st.progress ?? 0) * 100)}%</span></div><p class="small muted">Downloading the model. Only the first time.</p>`;
+  return `<div class="ai-box">
+    <label class="field"><span>Bots</span>
+      <select id="aiMode">
+        <option value="" ${mode ? '' : 'selected'}>Simple bots</option>
+        <option value="browser" ${mode === 'browser' ? 'selected' : ''}>AI model · runs in this browser</option>
+        <option value="local" ${mode === 'local' ? 'selected' : ''}>AI model · from a local app</option>
+      </select>
+    </label>
+    ${mode === 'browser' ? `<select id="aiModel" title="Bigger models play better but need a stronger graphics card">${BROWSER_MODELS.map((m) => `<option value="${m.id}" ${ai.model === m.id ? 'selected' : ''}>${esc(m.label)}</option>`).join('')}</select>` : ''}
+    ${mode === 'local' ? `<div class="row">
+      <input id="aiUrl" class="grow" value="${esc(ai.url)}" title="Ollama: http://localhost:11434/v1 · LM Studio: http://localhost:1234/v1" aria-label="Model app address">
+      <input id="aiLocalModel" class="ai-model-name" value="${esc(ai.model)}" title="The model's name in the app, e.g. qwen2.5:7b" aria-label="Model name">
+    </div>` : ''}
+    ${status}
+  </div>`;
+}
+
+/** Send the host's bot choice from the lobby fields. */
+function sendAi() {
+  const mode = document.getElementById('aiMode').value;
+  if (!mode) return send({ t: 'ai', mode: null });
+  if (mode === 'browser') return send({ t: 'ai', mode, model: document.getElementById('aiModel')?.value || BROWSER_MODELS[0].id });
+  const local = view.ai?.mode === 'local' ? view.ai : LOCAL_DEFAULTS;
+  send({ t: 'ai', mode, url: document.getElementById('aiUrl')?.value || local.url, model: document.getElementById('aiLocalModel')?.value || local.model });
 }
 
 function nightScreen() {
@@ -599,6 +635,9 @@ app.addEventListener('change', (e) => {
     row[Number(t.dataset.part)] = t.value;
     t.blur();
     render();
+  } else if (['aiMode', 'aiModel', 'aiUrl', 'aiLocalModel'].includes(t.id)) {
+    t.blur();
+    sendAi();
   } else if (t.id === 'dayMinutes') {
     t.blur(); // done choosing: let the screen update
     send({ t: 'dayMinutes', minutes: Number(t.value) });

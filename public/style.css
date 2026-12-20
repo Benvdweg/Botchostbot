@@ -517,3 +517,14 @@ body.night .chron-when { color: var(--moon); }
 /* A chronicle inside a parchment panel: just the red margin. */
 .panel .chronicle { background: none; border: 0; border-left: 3px solid var(--oxblood); padding: 0 4px 4px 14px; }
 body.night .panel .chronicle { border-left-color: var(--line); }
+
+/* Lobby: who plays the bots. */
+.ai-box { display: grid; gap: 8px; margin: 4px 0 12px; padding-top: 12px; border-top: 1px solid var(--line-faint); }
+.ai-model-name { width: 150px; }
+.ai-status { display: flex; align-items: center; gap: 8px; margin: 0; font-size: .95rem; }
+.ai-status.ok { color: var(--good); }
+.ai-status.warn { color: var(--evil); }
+.ai-status progress { flex: 1; height: 10px; appearance: none; border: 1px solid var(--line); background: var(--field); }
+.ai-status progress::-webkit-progress-bar { background: var(--field); }
+.ai-status progress::-webkit-progress-value { background: var(--oxblood); }
+.ai-status progress::-moz-progress-bar { background: var(--oxblood); }

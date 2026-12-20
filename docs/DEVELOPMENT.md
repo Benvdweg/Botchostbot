@@ -106,6 +106,13 @@ Rules:
   must not be counted as done.
 - Bots may read the game state to *decide* (they run on the host), but must not act on secrets a
   human in their seat wouldn't have, unless it's clearly marked as a simplification.
+- **AI bots** (`public/aiBots.js`, model in `public/brain.js`): what the model is told is built **only from
+  `game.viewFor(botId)`**, never from the game object itself, so a model can't learn another seat's secrets.
+  There's a test for this.
+- Every AI decision has a **fallback** to the simple bot (`bots.js`) for when the model fails, is too slow or
+  answers nonsense. Check whether the question still matters (`still()`) before acting on a late answer.
+- Models only ever run on the host's own computer (in the browser or a local app). No online AI services
+  and no API keys in the page.
 
 ## 7. Tests and tooling
 
@@ -178,3 +185,5 @@ Things we know are not as they should be. Fix them when touching that code; add 
 | Simplified rules (no human Storyteller): Pixie madness = chat claim, Fisherman advice, Doomsayer victim, Klutz not forced, Lunatic has no bluff panel. | `characters/` | Fine for now; revisit if players find them unfair. |
 | Mayor + Vortox on the same day: winner depends on seat order. | `engine/game.js` (`checkWin`) | Needs a rules decision: which win condition goes first. |
 | Room codes are 4 letters on a public PeerJS server. | `public/net.js` | Accepted: easy to type. Anyone who guesses a code can join an open lobby. |
+| AI bots are tested with a **fake model** only; the prompts are not tuned on real models yet. | `public/aiBots.js` | Small models may play poorly or talk oddly. Play a few games with a real model and tune the prompts. |
+| The in-browser model engine (WebLLM 0.2.x) loads from a CDN (esm.run). | `public/brain.js` | Needs internet the first time; a CDN outage breaks the in-browser mode (the local app mode still works). |

@@ -1,0 +1,247 @@
+// AI bots: the same seats as the simple bots (bots.js), but a language model makes their choices and does their talking.
+// Each bot only sees its own seat's view of the game (game.viewFor), the same as a human in that seat.
+// Whenever the model fails (no answer, nonsense, too slow), the simple bot's choice is used instead,
+// so a weak or broken model can never stall the game.
+import { answerFor, wantsToVote, bluffOptions } from './bots.js';
+
+const STYLES = ['blunt and short', 'careful and polite', 'chatty and a bit dramatic', 'suspicious of everyone', 'dry and joking', 'calm and logical', 'nervous', 'confident and bossy'];
+const MAX_TALK = 3; // own messages per day, plus one each time someone names the bot
+const PAUSE = 3000; // ms between bot messages, so humans can get a word in
+const TIMEOUT = 45_000; // give up on the model and use the simple bot's choice
+
+const RULES = `Rules of Blood on the Clocktower, in short:
+- Every player has a secret character. Most are good (Townsfolk, Outsiders); a few are evil (Minions and one Demon).
+- Each night the Demon kills someone, and some characters secretly act or learn information.
+- Each day everyone talks. Each living player may nominate one player per day, and each player can be nominated once per day.
+- After a nomination everyone votes. If the votes reach the needed number, and more than any other nominee that day, that player is executed at the end of the day.
+- Dead players can still talk, and have one ghost vote for the rest of the game.
+- Good wins when the Demon dies. Evil wins when only two players are left alive.
+- Evil players lie and pretend to be good characters. Drunk or poisoned players may get false information.`;
+
+/** The model's JSON answer, or null if it wrote something unreadable. */
+export function parseReply(text) {
+  const a = String(text ?? '').indexOf('{');
+  const b = String(text ?? '').lastIndexOf('}');
+  if (a < 0 || b < a) return null;
+  try { return JSON.parse(text.slice(a, b + 1)); } catch { return null; }
+}
+
+const clean = (s) => String(s ?? '').trim().toLowerCase().replace(/^the\s+/, '').replace(/[^a-z0-9' -]/g, '');
+/** Find the item whose name matches what the model wrote. */
+const byName = (items, name) => items.find((x) => clean(x.name) === clean(name)) ?? null;
+const mentions = (text, name) => new RegExp(`\\b${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(text);
+
+export class AiBots {
+  /** brain: { ready, chat(messages, { maxTokens, still }) → Promise<string> } (see brain.js) */
+  constructor(brain, rnd = Math.random) {
+    this.brain = brain;
+    this.rnd = rnd;
+    this.busy = new Set(); // decisions the model is working on
+    this.done = new Set(); // decisions already made
+    this.days = {}; // talk bookkeeping per day
+    this.talking = false;
+  }
+
+  /**
+   * Like botStep in bots.js: does what needs no thinking right away, and asks the model for the rest.
+   * onDone(changed) is called whenever a model answer comes back (changed: it altered the game).
+   * Returns { acted, wakeIn } like botStep.
+   */
+  step(game, botIds, onDone, now = Date.now()) {
+    let acted = false;
+    const bots = botIds.map((id) => game.players.find((p) => p.id === id)).filter(Boolean);
+    for (const me of bots) {
+      if (game.winner) break;
+      const id = me.id;
+      if (game.phase === 'night') {
+        const n = game.night;
+        if (['reveal', 'results'].includes(n.stage) && !n.acks[id]) {
+          try { game.ack(id); acted = true; } catch (e) { console.warn('AI bot:', e.message); }
+        } else if (n.stage === 'choices' && n.prompts[id] && n.answers[id] === undefined) this.nightChoice(game, me, onDone);
+      } else if (game.phase === 'day') {
+        if (me.alignment === 'evil' && !game.bluffs[id]) this.chooseBluff(game, me, onDone);
+        const v = game.day?.vote;
+        if (v && v.votes[id] === undefined && game.canSubmitVote(me)) this.voteOn(game, me, onDone);
+      }
+    }
+    if (acted || game.phase !== 'day' || game.winner || game.day.vote) return { acted, wakeIn: null };
+    return this.talkTurn(game, bots, onDone, now);
+  }
+
+  /**
+   * Ask the model once per decision (key). still() says whether the question still matters
+   * (the game may have moved on while the model was thinking); apply(reply) and fallback() change the game
+   * and return false if they did nothing.
+   */
+  think(key, { question, me, game, still, apply, fallback, maxTokens = 220 }, onDone) {
+    if (this.busy.has(key) || this.done.has(key)) return false;
+    this.busy.add(key);
+    const messages = [{ role: 'system', content: this.situation(game, me.id) }, { role: 'user', content: question }];
+    (async () => {
+      let changed = false;
+      let timer;
+      try {
+        const slow = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('the model took too long')), TIMEOUT); });
+        const reply = parseReply(await Promise.race([this.brain.chat(messages, { maxTokens, still }), slow]));
+        if (!still()) throw Object.assign(new Error('stale'), { stale: true });
+        if (!reply) throw new Error('unreadable answer');
+        changed = apply(reply) !== false;
+      } catch (e) {
+        if (!e.stale) {
+          if (e.message !== 'unreadable answer') console.warn('AI bot:', e.message);
+          try { if (fallback && still()) changed = fallback() !== false; } catch (e2) { console.warn('AI bot fallback:', e2.message); }
+        }
+      } finally {
+        clearTimeout(timer);
+      }
+      this.busy.delete(key);
+      this.done.add(key);
+      onDone(changed);
+    })();
+    return true;
+  }
+
+  /** Everything this bot knows, written out for the model. Built from the bot's own view only. */
+  situation(game, id) {
+    const v = game.viewFor(id);
+    const me = v.you;
+    const c = me.character;
+    const style = STYLES[[...me.name].reduce((a, ch) => a + ch.charCodeAt(0), 0) % STYLES.length];
+    const team = (t) => v.script.filter((x) => x.team === t).map((x) => x.name).join(', ') || 'none';
+    const lines = [
+      `You are ${me.name}, a player in a game of Blood on the Clocktower with ${v.players.length} players. Stay in character as a player at the table. Your way of talking: ${style}.`,
+      RULES,
+      `Characters that may be in play. Townsfolk: ${team('townsfolk')}. Outsiders: ${team('outsider')}. Minions: ${team('minion')}. Demons: ${team('demon')}.`,
+      `Your character is the ${c.name} (${c.team}). Ability: ${c.ability || 'none'}`,
+    ];
+    if (me.alignment === 'evil') {
+      const bluff = me.bluff?.character ? v.script.find((x) => x.id === me.bluff.character)?.name : null;
+      lines.push(`You are EVIL. Never admit it. Protect your team, get good players executed, and keep the Demon alive.${bluff ? ` Pretend to be the ${bluff} and make up believable information for it.` : ''}`);
+    } else {
+      lines.push('You are GOOD. Find the Demon. Share what you learned, compare everyone\'s claims, and vote to execute players you believe are evil.');
+    }
+    lines.push(`Seats, clockwise: ${v.players.map((p) => `${p.name}${p.id === id ? ' (you)' : ''}${p.alive ? '' : ` (dead${p.ghostVote ? ', ghost vote left' : ''})`}`).join(', ')}.`);
+    if (me.inbox.length) lines.push('What you learned in secret:', ...me.inbox.slice(-12).map((m) => `- ${m.when}: ${m.text}`));
+    if (v.publicLog.length) lines.push('What happened in public:', ...v.publicLog.slice(-14).map((l) => `- ${l.when}: ${l.text}`));
+    if (v.chat.length) lines.push('Table talk, latest last:', ...v.chat.slice(-20).map((m) => `${m.name}: ${m.text}`));
+    if (v.day) {
+      const names = (ids) => ids.map((pid) => v.players.find((p) => p.id === pid)?.name).filter(Boolean).join(', ') || 'nobody';
+      lines.push(`It is day ${v.dayNumber}. Nominated today: ${names(v.day.nominees)}. Has nominated today: ${names(v.day.nominators)}. ${v.day.block ? `${names([v.day.block])} is about to be executed (${v.day.blockVotes} votes).` : 'Nobody is about to be executed.'} Votes needed: ${v.day.threshold}.`);
+    } else lines.push(`It is night ${v.nightNumber}.`);
+    lines.push('Always answer with one JSON object and nothing else.');
+    return lines.join('\n');
+  }
+
+  nightChoice(game, me, onDone) {
+    const id = me.id;
+    const prompt = game.night.prompts[id];
+    const still = () => game.phase === 'night' && game.night?.prompts[id] === prompt && game.night.answers[id] === undefined;
+    const fallback = () => game.answer(id, answerFor(game, me, prompt, this.rnd));
+    const ask = (question, parse) => this.think(`n${game.nightNumber}:${id}:${prompt.text}:${prompt.type}`, {
+      game, me, still, fallback, question: `It is night and you wake. ${prompt.text ?? 'Make your choice.'}\n${question}`,
+      apply: (r) => { const choice = parse(r); if (choice === undefined) throw new Error('invalid choice'); game.answer(id, choice); },
+    }, onDone);
+
+    if (prompt.type === 'choosePlayers') {
+      const n = prompt.count ?? 1;
+      const options = game.players.filter((p) => (prompt.allowSelf || p.id !== id) && (prompt.allowDead || p.alive) && !prompt.exclude?.includes(p.id));
+      ask(`Choose ${n} player${n > 1 ? 's' : ''} from: ${options.map((p) => p.name).join(', ')}.\nReply as {"players": [${Array(n).fill('"Name"').join(', ')}]}`, (r) => {
+        const picked = [...new Set((r.players ?? [r.player]).map((x) => byName(options, x)?.id).filter(Boolean))];
+        return picked.length === n ? picked : undefined;
+      });
+    } else if (prompt.type === 'chooseCharacter') {
+      const options = (prompt.options ?? game.script).map((cid) => ({ id: cid, name: game.def(cid).name }));
+      ask(`Choose a character from: ${options.map((o) => o.name).join(', ')}.\nReply as {"character": "Name"}`, (r) => byName(options, r.character)?.id);
+    } else if (prompt.type === 'chooseOption') {
+      const options = (prompt.options ?? []).map((o) => ({ id: o, name: String(o) }));
+      ask(`Choose one of: ${options.map((o) => o.name).join(' | ')}.\nReply as {"option": "..."}`, (r) => byName(options, r.option)?.id);
+    } else if (prompt.type === 'yesNo') {
+      ask('Reply as {"yes": true} or {"yes": false}', (r) => (typeof r.yes === 'boolean' ? r.yes : undefined));
+    } else {
+      // Rare question types: the simple bot answers.
+      try { fallback(); onDone(true); } catch (e) { console.warn('AI bot:', e.message); }
+    }
+  }
+
+  chooseBluff(game, me, onDone) {
+    const options = bluffOptions(game).map((cid) => ({ id: cid, name: game.def(cid).name }));
+    if (!options.length) return;
+    const still = () => game.phase === 'day' && !game.bluffs[me.id];
+    this.think(`bluff:${me.id}`, {
+      game, me, still,
+      question: `Choose the good character you will pretend to be. Safe choices: ${options.map((o) => o.name).join(', ')}.\nReply as {"character": "Name"}`,
+      apply: (r) => game.setBluff(me.id, (byName(options, r.character) ?? options[0]).id, true),
+      fallback: () => game.setBluff(me.id, options[Math.floor(this.rnd() * options.length)].id, true),
+      maxTokens: 60,
+    }, onDone);
+  }
+
+  voteOn(game, me, onDone) {
+    const v = game.day.vote;
+    const nominee = game.player(v.nominee);
+    const nominator = game.player(v.nominator);
+    const still = () => game.day?.vote === v && v.votes[me.id] === undefined && game.canSubmitVote(me);
+    this.think(`vote:${game.dayNumber}:${v.nominator}:${v.nominee}:${me.id}`, {
+      game, me, still,
+      question: `${nominator.name} nominated ${nominee.name}${nominee.id === me.id ? ' (you!)' : ''}. Do you vote to execute ${nominee.name}?${me.alive ? '' : ' You are dead: this would use your only ghost vote.'}\nReply as {"vote": true or false, "say": "a short comment, or empty"}`,
+      apply: (r) => {
+        if (typeof r.vote !== 'boolean') throw new Error('invalid vote');
+        if (r.say) game.say(me.id, r.say);
+        game.vote(me.id, r.vote);
+      },
+      fallback: () => game.vote(me.id, wantsToVote(game, me, nominee, this.rnd)),
+      maxTokens: 120,
+    }, onDone);
+  }
+
+  /** One bot speaks (and maybe nominates), then a pause, then the next. */
+  talkTurn(game, bots, onDone, now) {
+    if (this.talking) return { acted: false, wakeIn: null };
+    const day = game.dayNumber;
+    const mem = (this.days[day] ??= { said: {}, nominations: 0, nextAt: 0 });
+    const today = (game.chat ?? []).filter((m) => m.when === `Day ${day}`);
+    const last = today.at(-1);
+    const allowance = (b) => MAX_TALK + today.filter((m) => m.from !== b.id && mentions(m.text, b.name)).length;
+    const candidates = bots.filter((b) => (mem.said[b.id] ?? 0) < allowance(b) && last?.from !== b.id);
+    if (!candidates.length) return { acted: false, wakeIn: null };
+    if (now < mem.nextAt) return { acted: false, wakeIn: mem.nextAt - now + 50 };
+    // Whoever was just named answers first; then whoever has said least.
+    const named = last && candidates.find((b) => mentions(last.text, b.name));
+    const least = Math.min(...candidates.map((b) => mem.said[b.id] ?? 0));
+    const quiet = candidates.filter((b) => (mem.said[b.id] ?? 0) === least);
+    const me = named ?? quiet[Math.floor(this.rnd() * quiet.length)];
+    const first = !mem.said[me.id] && !Object.values(this.days).some((d) => d !== mem && d.said[me.id]);
+    mem.said[me.id] = (mem.said[me.id] ?? 0) + 1;
+
+    const d = game.day;
+    const everyoneSpoke = bots.every((b) => mem.said[b.id]);
+    const canNominate = me.alive && !d.nominators.includes(me.id) && mem.nominations < 2 && everyoneSpoke;
+    const targets = game.players.filter((p) => p.alive && p.id !== me.id && !d.nominees.includes(p.id));
+    const still = () => game.phase === 'day' && game.dayNumber === day && !game.day.vote;
+    const intro = first
+      ? (me.alignment === 'evil' || game.viewFor(me.id).you.alignment === 'evil'
+        ? 'Introduce yourself: say "I\'m the <character>" naming the character you pretend to be, and what you "learned".'
+        : 'Introduce yourself: say "I\'m the <character>" and share what you learned.')
+      : 'React to the table talk: share information, ask someone a question, accuse or defend.';
+    this.talking = true;
+    const started = this.think(`talk:${day}:${me.id}:${mem.said[me.id]}`, {
+      game, me, still,
+      question: `It is your turn to speak at the table. ${intro} Keep it to one or two short sentences, in your own way of talking. Don't repeat what you already said.`
+        + (canNominate && targets.length ? `\nYou may also nominate one player for execution if you are suspicious enough of them: ${targets.map((p) => p.name).join(', ')}. Only nominate when you have a reason.` : '')
+        + `\nReply as {"say": "your message"${canNominate ? ', "nominate": "Name or none"' : ''}}`,
+      apply: (r) => {
+        let changed = false;
+        if (typeof r.say === 'string' && r.say.trim()) { game.say(me.id, r.say.replace(/^["']|["']$/g, '')); changed = true; }
+        const target = canNominate && byName(targets, r.nominate);
+        if (target && !game.day.vote) { game.nominate(me.id, target.id); mem.nominations++; changed = true; }
+        return changed;
+      },
+    }, (changed) => {
+      this.talking = false;
+      mem.nextAt = Date.now() + PAUSE;
+      onDone(changed);
+    });
+    if (!started) this.talking = false;
+    return { acted: false, wakeIn: null };
+  }
+}
