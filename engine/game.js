@@ -822,6 +822,7 @@ export class Game {
         blockVotes: d.blockVotes,
         threshold: this.threshold(),
         timeLeft: this.dayTimeLeft(), // ms; the phone counts down from when it receives this
+        timeTotal: this.day.endsAt ? this.options.dayMinutes * 60_000 : null, // the day's length, for the countdown ring
         vote: d.vote && {
           nominator: d.vote.nominator,
           nominee: d.vote.nominee,

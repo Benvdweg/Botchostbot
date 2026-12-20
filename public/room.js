@@ -138,7 +138,7 @@ export class Room {
   addBot() {
     if (this.game) throw new GameError('The game has already started.');
     const taken = new Set(this.players.map((p) => p.name.toLowerCase()));
-    const name = BOT_NAMES.map((n) => `🤖 ${n}`).find((n) => !taken.has(n.toLowerCase()));
+    const name = BOT_NAMES.find((n) => !taken.has(n.toLowerCase())); // shown with a bot marker by the UI
     if (!name) throw new GameError('No more bot names.');
     this.players.push({ id: randomId(6), name, token: randomId(16), bot: true });
   }
@@ -157,8 +157,8 @@ export class Room {
     for (const c of this.conns.get(p.id) ?? []) c.send({ t: 'forget', message });
     this.conns.delete(p.id);
     if (this.game) {
-      this.game.announce(`🤖 A bot takes over for ${p.name}.`);
-      this.game.secret(`🤖 A bot now plays ${this.game.who(this.game.player(p.id))}.`);
+      this.game.announce(`A bot takes over for ${p.name}.`);
+      this.game.secret(`A bot now plays ${this.game.who(this.game.player(p.id))}.`);
     }
   }
 

@@ -5,6 +5,7 @@ const toastEl = document.getElementById('toast');
 import { Room } from './room.js';
 import { startHost, joinHost, isLocal } from './net.js';
 import { loadAll } from './loader.js';
+import { icon, roman } from './icons.js';
 
 let view = null;
 let conn = null; // host: local connection to its own Room; others: connection to the host's phone
@@ -141,24 +142,38 @@ function leave(message) {
 
 function statusBar() {
   const text = room
-    ? (status === 'online' ? `📡 You are the host — keep this app open (room ${room.code})` : '📡 Host: going online…')
-    : status === 'online' ? '' : status === 'connecting' ? 'Connecting…' : status === 'reconnecting' ? '⚠️ Lost connection — reconnecting…' : '';
-  return `<div id="status" class="status ${status === 'online' ? '' : 'warn'}" ${text ? '' : 'hidden'}>${esc(text)}${isLocal ? ' · local test mode' : ''}</div>`;
+    ? (status === 'online' ? `Host of room ${room.code} · keep this app open` : 'Host: going online…')
+    : status === 'online' ? '' : status === 'connecting' ? 'Connecting…' : status === 'reconnecting' ? 'Lost connection — reconnecting…' : '';
+  const warn = status !== 'online';
+  return `<div id="status" class="status ${warn ? 'warn' : ''}" ${text ? '' : 'hidden'}>${icon(warn ? 'warn' : 'signal')}<span>${esc(text)}${isLocal ? ' · local test mode' : ''}</span></div>`;
 }
 
 // ---------- helpers ----------
 
 const player = (id) => view.players?.find((p) => p.id === id) ?? view.lobby?.find((p) => p.id === id);
 const pname = (id) => esc(player(id)?.name ?? '?');
+const isBot = (id) => !!view.lobby?.find((p) => p.id === id)?.bot;
 const teamLabel = { townsfolk: 'Townsfolk', outsider: 'Outsider', minion: 'Minion', demon: 'Demon', fabled: 'Fabled' };
+const initials = (name) => String(name ?? '?').trim().split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
+
+/** A heading with a small ornament underneath. */
+const title = (text, { iconName = null, sub = '' } = {}) => `<header class="title">
+    ${iconName ? icon(iconName, 'title-icon') : ''}<h1>${text}</h1>${sub ? `<p class="title-sub">${sub}</p>` : ''}
+    <div class="rule" aria-hidden="true"><span></span></div>
+  </header>`;
+
+/** A character as a round token, like the ones on a real Grimoire. */
+function token(c, { size = '' } = {}) {
+  return `<div class="token team-${c.team} ${size}" aria-hidden="true"><span class="token-letter">${esc(initials(c.name))}</span></div>`;
+}
 
 function characterCard(c, alignment) {
   if (!c) return '';
-  return `<div class="card">
-    <div class="muted small">You are the</div>
-    <div class="name team-${c.team}">${esc(c.name)}</div>
-    <div><span class="badge">${teamLabel[c.team]}</span> <span class="badge ${alignment}">${alignment === 'evil' ? 'Evil' : 'Good'}</span></div>
-    <p>${esc(c.ability)}</p>
+  return `<div class="char-card">
+    ${token(c, { size: 'token-big' })}
+    <div class="char-name team-${c.team}">${esc(c.name)}</div>
+    <div class="char-tags"><span class="tag">${teamLabel[c.team]}</span><span class="tag ${alignment}">${alignment === 'evil' ? 'Evil' : 'Good'}</span></div>
+    <p class="parchment ability">${esc(c.ability)}</p>
   </div>`;
 }
 
@@ -171,30 +186,31 @@ function seatCircle({ pick = null, center = '' } = {}) {
   const me = view.you.id;
   const n = view.players.length;
   const d = view.day;
-  const size = Math.min(22, 200 / n); // token width in % of the circle
+  const size = Math.min(19, 175 / n); // token width in % of the circle
   const seats = view.players.map((p, i) => {
     const angle = (i / n) * 2 * Math.PI - Math.PI / 2;
-    const pos = `left:${50 + 40 * Math.cos(angle)}%;top:${50 + 40 * Math.sin(angle)}%`;
+    const pos = `left:${50 + 39 * Math.cos(angle)}%;top:${50 + 39 * Math.sin(angle)}%`;
     const classes = ['seat', p.alive ? '' : 'dead', p.id === me ? 'me' : ''];
     const marks = [];
-    if (!p.alive) marks.push(p.ghostVote ? '👻' : '☠️');
-    if (d?.block === p.id) { classes.push('block'); marks.push('⚖️'); }
+    if (!p.alive) marks.push(p.ghostVote ? `<span class="mark ghost" title="Ghost vote left">${icon('ghost')}</span>` : `<span class="mark spent" title="No vote left">${icon('skull')}</span>`);
+    if (d?.block === p.id) { classes.push('block'); marks.push(`<span class="mark block" title="About to be executed">${icon('scales')}</span>`); }
     if (d?.vote?.nominee === p.id) classes.push('nominee');
-    if (d?.vote && d.vote.voted.includes(p.id)) marks.push('✋');
-    const label = `<span class="seat-name">${esc(p.name)}</span>${marks.length ? `<span class="seat-marks">${marks.join('')}</span>` : ''}`;
+    if (d?.vote && d.vote.voted.includes(p.id)) marks.push(`<span class="mark voted" title="Voted">${icon('hand')}</span>`);
+    if (isBot(p.id)) marks.push(`<span class="mark bot" title="Bot">${icon('automaton')}</span>`);
+    const inner = `<span class="seat-disc"><span class="seat-initials">${esc(initials(p.name))}</span></span><span class="seat-name">${esc(p.name)}</span>${marks.length ? `<span class="marks">${marks.join('')}</span>` : ''}`;
     if (pick) {
       const disabled = (!pick.allowSelf && p.id === me) || (!pick.allowDead && !p.alive) || pick.exclude?.includes(p.id);
       if (ui.selected.includes(p.id)) classes.push('selected');
-      return `<button data-pick="${p.id}" class="${classes.join(' ')}" style="${pos}" ${disabled ? 'disabled' : ''}>${label}</button>`;
+      return `<button data-pick="${p.id}" class="${classes.join(' ')}" style="${pos}" ${disabled ? 'disabled' : ''} aria-label="${esc(p.name)}">${inner}</button>`;
     }
-    return `<div class="${classes.join(' ')}" style="${pos}">${label}</div>`;
+    return `<div class="${classes.join(' ')}" style="${pos}">${inner}</div>`;
   }).join('');
-  return `<div class="circle" style="--seat:${size}cqw">${seats}<div class="circle-center">${center}</div></div>`;
+  return `<div class="circle" style="--seat:${size}cqw"><div class="clockface" aria-hidden="true"></div>${seats}<div class="circle-center">${center}</div></div>`;
 }
 
 function playerPicker(prompt) {
   const n = prompt.count ?? 1;
-  return seatCircle({ pick: prompt, center: `<span class="muted small">Tap ${n === 1 ? 'a player' : `${n} players`}</span>` });
+  return seatCircle({ pick: prompt, center: `<span class="center-hint">Tap ${n === 1 ? 'a player' : `${n} players`}</span>` });
 }
 
 function promptUI(prompt, submitAction) {
@@ -204,25 +220,30 @@ function promptUI(prompt, submitAction) {
     body = playerPicker(prompt) + `<button class="primary block" data-action="${submitAction}" ${ui.selected.length === (prompt.count ?? 1) ? '' : 'disabled'}>Confirm</button>`;
   } else if (prompt.type === 'yesNo') {
     body = `<div class="row"><button class="grow primary" data-action="${submitAction}" data-value="true">Yes</button><button class="grow" data-action="${submitAction}" data-value="false">No</button></div>`;
-  } else if (prompt.type === 'chooseCharacter' || prompt.type === 'chooseOption') {
+  } else if (prompt.type === 'chooseCharacter') {
     const opts = prompt.options ?? view.script.map((c) => c.id);
-    const label = (o) => (prompt.type === 'chooseCharacter' ? view.script.find((c) => c.id === o)?.name ?? o : o);
-    body = `<div class="stack">${opts.map((o) => `<button class="block" data-action="${submitAction}" data-value='${esc(JSON.stringify(o))}'>${esc(label(o))}</button>`).join('')}</div>`;
+    body = `<div class="char-grid">${opts.map((o) => {
+      const c = view.script.find((x) => x.id === o) ?? { name: o, team: 'townsfolk' };
+      return `<button class="char-choice" data-action="${submitAction}" data-value='${esc(JSON.stringify(o))}'>${token(c, { size: 'token-small' })}<span>${esc(c.name)}</span></button>`;
+    }).join('')}</div>`;
+  } else if (prompt.type === 'chooseOption') {
+    body = `<div class="stack">${(prompt.options ?? []).map((o) => `<button class="block" data-action="${submitAction}" data-value='${esc(JSON.stringify(o))}'>${esc(o)}</button>`).join('')}</div>`;
   } else if (prompt.type === 'guessCharacters') {
     // Rows of "player = character"; kept in ui.guesses so redraws don't lose them.
     const max = prompt.max ?? 5;
     const rows = Array.from({ length: max }, (_, i) => {
       const [pid, ch] = ui.guesses[i] ?? [];
-      return `<div class="row" style="margin-bottom:6px">
-        <select data-guess="${i}" data-part="0"><option value="">— player —</option>${view.players.map((p) => `<option value="${p.id}" ${pid === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>
-        <select data-guess="${i}" data-part="1"><option value="">— character —</option>${view.script.map((c) => `<option value="${c.id}" ${ch === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
+      return `<div class="guess-row">
+        <span class="guess-n">${roman(i + 1)}</span>
+        <select data-guess="${i}" data-part="0"><option value="">Player…</option>${view.players.map((p) => `<option value="${p.id}" ${pid === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>
+        <select data-guess="${i}" data-part="1"><option value="">Character…</option>${view.script.map((c) => `<option value="${c.id}" ${ch === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
       </div>`;
     }).join('');
     body = `${rows}<button class="primary block" data-action="${submitAction}" ${guessList().length ? '' : 'disabled'}>Confirm</button>`;
   } else if (prompt.type === 'confirm') {
     body = `<button class="primary block" data-action="${submitAction}" data-value="true">OK</button>`;
   }
-  return `<p class="big">${esc(prompt.text ?? 'Choose')}</p>${body}`;
+  return `<p class="prompt">${esc(prompt.text ?? 'Choose')}</p>${body}`;
 }
 
 /** The complete "player = character" rows of a guessCharacters prompt. */
@@ -235,10 +256,19 @@ function promptValue(prompt, el) {
   return v === undefined ? null : JSON.parse(v);
 }
 
-function log() {
-  const items = [...(view.publicLog ?? [])].reverse();
-  return `<div class="log">${items.map((l) => `<p><span class="when">${esc(l.when)}</span>${esc(l.text)}</p>`).join('') || '<p class="muted">Nothing yet.</p>'}</div>`;
+/** A chronicle: entries grouped under "Day II", "Night III" …; newest group first (or oldest first), each group in order. */
+function chronicle(items, { newestFirst = true, id = '', full = false } = {}) {
+  const groups = [];
+  for (const l of items) {
+    if (groups.at(-1)?.when !== l.when) groups.push({ when: l.when, lines: [] });
+    groups.at(-1).lines.push(l.text);
+  }
+  if (newestFirst) groups.reverse();
+  const html = groups.map((g) => `<h4 class="chron-when">${esc(romanWhen(g.when))}</h4>${g.lines.map((t) => `<p>${esc(t)}</p>`).join('')}`).join('');
+  return `<div class="chronicle ${full ? 'full' : ''}" ${id ? `id="${id}"` : ''}>${html || '<p class="muted">Nothing yet.</p>'}</div>`;
 }
+/** "Night 3" → "Night III". */
+const romanWhen = (when) => String(when).replace(/(\d+)$/, (n) => roman(Number(n)));
 
 // ---------- day timer ----------
 
@@ -247,51 +277,80 @@ function timeText() {
   return `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
 }
 const timerClass = () => (dayDeadline - Date.now() <= 60_000 ? 'timer warn' : 'timer');
-const timer = () => (dayDeadline == null ? '' : `<span class="${timerClass()}" data-timer>⏱️ ${timeText()}</span>`);
+/** Share of the day that is left, 0–1 (for the ring in the middle of the circle). */
+const timeShare = () => (view?.day?.timeTotal ? Math.max(0, Math.min(1, (dayDeadline - Date.now()) / view.day.timeTotal)) : 1);
+const timer = () => (dayDeadline == null ? '' : `<span class="${timerClass()}">${icon('hourglass')}<span data-timer>${timeText()}</span></span>`);
+const timerRing = () => (dayDeadline == null ? '' : `<svg class="timer-ring" viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="46" pathLength="100"/><circle class="left" data-timer-ring cx="50" cy="50" r="46" pathLength="100" style="stroke-dasharray:${timeShare() * 100} 100"/></svg>`);
 
 // Tick the countdown without redrawing the whole screen.
 setInterval(() => {
   if (dayDeadline == null) return;
   for (const el of document.querySelectorAll('[data-timer]')) {
-    el.textContent = `⏱️ ${timeText()}`;
-    el.className = timerClass();
+    el.textContent = timeText();
+    el.parentElement.className = timerClass();
   }
+  for (const el of document.querySelectorAll('[data-timer-ring]')) el.style.strokeDasharray = `${timeShare() * 100} 100`;
 }, 250);
+
+// ---------- phase change: a short title card ----------
+
+let lastPhaseKey = null;
+function phaseCurtain() {
+  const key = view && ['night', 'day', 'ended'].includes(view.phase) ? `${view.phase}-${view.nightNumber}-${view.dayNumber}` : null;
+  const changed = key && lastPhaseKey && key !== lastPhaseKey;
+  lastPhaseKey = key;
+  if (!changed) return;
+  const card = view.phase === 'night'
+    ? { cls: 'night', icon: 'moon', head: `Night ${roman(view.nightNumber)}`, sub: 'Close your eyes' }
+    : view.phase === 'day'
+      ? { cls: 'day', icon: 'sun', head: `Day ${roman(view.dayNumber)}`, sub: 'Dawn breaks over the town' }
+      : { cls: view.winner === 'good' ? 'day' : 'night', icon: view.winner === 'good' ? 'sun' : 'skull', head: view.winner === 'good' ? 'Good wins' : 'Evil wins', sub: 'The game is over' };
+  document.querySelector('.curtain')?.remove();
+  document.body.insertAdjacentHTML('beforeend', `<div class="curtain ${card.cls}" aria-hidden="true">${icon(card.icon, 'curtain-icon')}<div class="curtain-head">${card.head}</div><div class="curtain-sub">${card.sub}</div></div>`);
+  const el = document.querySelector('.curtain');
+  setTimeout(() => el.remove(), 2700); // also when animations are switched off
+}
 
 // ---------- screens ----------
 
 function homeScreen() {
-  return `<h1>Botc Host Bot</h1>
-  <p class="muted">A Storyteller in everyone's pocket. Sit together, keep your phone hidden at night. The phone that creates the game is the host and must stay open.</p>
-  <div class="panel stack">
-    <input id="name" placeholder="Your name" maxlength="20" autocomplete="nickname">
-    <button class="primary block" data-action="create">Create a new game</button>
-    <div class="row"><input id="code" class="grow" placeholder="Room code" maxlength="4" style="text-transform:uppercase"><button data-action="join">Join</button></div>
+  return `<div class="home">
+    <div class="emblem" aria-hidden="true">${icon('tower', 'emblem-tower')}${icon('moon', 'emblem-moon')}</div>
+    ${title('Botc Host Bot', { sub: "A Storyteller in everyone's pocket" })}
+    <p class="lede">Sit together. Keep your phone hidden at night. The phone that creates the game is the host, and must stay open.</p>
+    <div class="panel stack">
+      <label class="field"><span>Your name</span><input id="name" maxlength="20" autocomplete="nickname"></label>
+      <button class="primary block" data-action="create">Create a new game</button>
+      <div class="or"><span>or join a game</span></div>
+      <div class="row"><input id="code" class="grow code-input" placeholder="CODE" maxlength="4" autocomplete="off" aria-label="Room code"><button data-action="join">Join</button></div>
+    </div>
   </div>`;
 }
 
 function lobbyScreen() {
   const v = view;
   if (!ui.script) ui.script = new Set(v.scripts[0]?.characters ?? v.characters.map((c) => c.id));
-  const playersHtml = v.lobby.map((p, i) => `<div class="row list-item">
-      <span class="grow">${i + 1}. ${esc(p.name)} ${p.id === v.host ? '<span class="badge">host</span>' : ''} ${p.bot ? '<span class="badge">bot</span>' : p.online ? '' : '<span class="badge">offline</span>'}</span>
-      ${v.isHost ? `<button class="small" data-action="move" data-id="${p.id}" data-dir="-1">↑</button><button class="small" data-action="move" data-id="${p.id}" data-dir="1">↓</button>${p.id !== v.you ? `<button class="small" data-action="kick" data-id="${p.id}">✕</button>` : ''}` : ''}
+  const playersHtml = v.lobby.map((p, i) => `<div class="row seat-row">
+      <span class="seat-num">${roman(i + 1)}</span>
+      <span class="grow">${esc(p.name)} ${p.id === v.host ? `<span class="tag host">${icon('crown')}host</span>` : ''} ${p.bot ? `<span class="tag">${icon('automaton')}bot</span>` : p.online ? '' : '<span class="tag warn">offline</span>'}</span>
+      ${v.isHost ? `<button class="small icon-btn" data-action="move" data-id="${p.id}" data-dir="-1" aria-label="Move up">↑</button><button class="small icon-btn" data-action="move" data-id="${p.id}" data-dir="1" aria-label="Move down">↓</button>${p.id !== v.you ? `<button class="small icon-btn" data-action="kick" data-id="${p.id}" aria-label="Remove">✕</button>` : ''}` : ''}
     </div>`).join('');
   const byTeam = (team) => v.characters.filter((c) => c.team === team);
-  const scriptHtml = v.isHost ? `<div class="panel">
+  const scriptHtml = v.isHost ? `<section class="panel">
       <h2>Characters in this game</h2>
       <select id="scriptSel">${v.scripts.map((s) => `<option value="${esc(s.id)}" ${ui.scriptId === s.id ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}<option value="__all" ${ui.scriptId === '__all' ? 'selected' : ''}>All characters</option></select>
-      ${['townsfolk', 'outsider', 'minion', 'demon', 'fabled'].map((t) => `<h3 class="team-${t}">${teamLabel[t]}</h3>${byTeam(t).map((c) => `<label class="row list-item"><input type="checkbox" data-char="${c.id}" ${ui.script.has(c.id) ? 'checked' : ''}><span class="grow"><b>${esc(c.name)}</b><br><span class="small muted">${esc(c.ability)}</span></span></label>`).join('') || '<p class="muted small">None yet.</p>'}`).join('')}
-    </div>
-    <div class="panel row">
-      <label for="dayMinutes" class="grow">⏱️ Time per day</label>
-      <select id="dayMinutes" style="width:auto">${[0, 2, 3, 5, 8, 10, 12, 15, 20, 30].map((m) => `<option value="${m}" ${v.dayMinutes === m ? 'selected' : ''}>${m ? `${m} min` : 'No limit'}</option>`).join('')}</select>
-    </div>
-    <button class="block" data-action="addBot" style="margin-bottom:8px">🤖 Add a bot</button>
-    <button class="primary block" data-action="start" ${v.lobby.length < 3 ? 'disabled' : ''}>Start game (${v.lobby.length} players)</button>` : `<p class="muted center">Waiting for the host to start…</p>${v.dayMinutes ? `<p class="muted center small">⏱️ Each day lasts ${v.dayMinutes} minutes.</p>` : ''}`;
-  return `<p class="muted">Room code</p><div class="code">${esc(v.room)}</div>
-    <p class="small muted">Others join at this same web address with the code. Seat order = order around the table.</p>
-    <div class="panel">${playersHtml}</div>${scriptHtml}`;
+      ${['townsfolk', 'outsider', 'minion', 'demon', 'fabled'].map((t) => `<h3 class="team-${t}">${teamLabel[t]}</h3>${byTeam(t).map((c) => `<label class="char-row ${ui.script.has(c.id) ? 'on' : ''}"><input type="checkbox" data-char="${c.id}" ${ui.script.has(c.id) ? 'checked' : ''}>${token(c, { size: 'token-small' })}<span class="grow"><b>${esc(c.name)}</b><span class="small muted">${esc(c.ability)}</span></span></label>`).join('') || '<p class="muted small">None yet.</p>'}`).join('')}
+    </section>
+    <section class="panel row">
+      <label for="dayMinutes" class="grow label-icon">${icon('hourglass')}Time per day</label>
+      <select id="dayMinutes" class="auto">${[0, 2, 3, 5, 8, 10, 12, 15, 20, 30].map((m) => `<option value="${m}" ${v.dayMinutes === m ? 'selected' : ''}>${m ? `${m} min` : 'No limit'}</option>`).join('')}</select>
+    </section>
+    <button class="block" data-action="addBot">${icon('automaton')}Add a bot</button>
+    <button class="primary block big-btn" data-action="start" ${v.lobby.length < 3 ? 'disabled' : ''}>Begin the game · ${v.lobby.length} players</button>`
+    : `<p class="waiting">${icon('hourglass')}Waiting for the host to begin…</p>${v.dayMinutes ? `<p class="muted center small">Each day lasts ${v.dayMinutes} minutes.</p>` : ''}`;
+  return `${title('The Gathering', { sub: 'Others join at this web address with the code' })}
+    <div class="plaque" aria-label="Room code ${esc(v.room)}">${[...String(v.room)].map((ch) => `<span>${esc(ch)}</span>`).join('')}</div>
+    <section class="panel"><h2>Around the table</h2><p class="small muted">Seat order is the order you sit in, clockwise.</p>${playersHtml}</section>${scriptHtml}`;
 }
 
 function nightScreen() {
@@ -300,29 +359,33 @@ function nightScreen() {
   let body = '';
   if (n.stage === 'reveal') {
     body = n.answered
-      ? `<p class="center muted">Waiting for everyone…</p>`
-      : `${characterCard(you.character, you.alignment)}<p class="muted center">Memorise this, then tap the button and close your eyes.</p><button class="primary block" data-action="ack">I'm ready</button>`;
+      ? sleeping('Waiting for the others…')
+      : `${characterCard(you.character, you.alignment)}<p class="muted center">Remember this. Then tap the button and close your eyes.</p><button class="primary block" data-action="ack">I'm ready</button>`;
   } else if (n.stage === 'choices') {
-    body = n.answered ? `<p class="center muted">Eyes closed. The night goes on…</p>` : promptUI(n.prompt, 'answer');
+    body = n.answered ? sleeping('Eyes closed. The night goes on…') : `<div class="wake">${icon('eye')}You wake</div>${promptUI(n.prompt, 'answer')}`;
   } else if (n.stage === 'results') {
     body = n.answered
-      ? `<p class="center muted">Waiting for everyone…</p>`
-      : `<h2>What you learn</h2>${n.results.length ? n.results.map((r) => `<div class="panel big">${esc(r)}</div>`).join('') : '<p class="muted">Nothing tonight.</p>'}<button class="primary block" data-action="ack">OK</button>`;
+      ? sleeping('Waiting for the others…')
+      : `<h2 class="center">What you learn</h2>${n.results.length ? n.results.map((r) => `<p class="parchment note">${esc(r)}</p>`).join('') : '<p class="muted center">Nothing tonight.</p>'}<button class="primary block" data-action="ack">Understood</button>`;
   }
-  return `<h1 class="center">🌙 Night ${view.nightNumber}</h1>${you.alive ? '' : '<p class="center muted">(You are dead, but tap along anyway.)</p>'}<div class="panel">${body}</div>`;
+  return `${title(`Night ${roman(view.nightNumber)}`, { iconName: 'moon' })}
+    ${you.alive ? '' : `<p class="center muted">${icon('ghost')} You are dead, but tap along anyway.</p>`}
+    <section class="panel night-panel">${body}</section>`;
 }
+const sleeping = (text) => `<div class="sleeping">${icon('eyeClosed', 'sleep-icon')}<p>${text}</p></div>`;
 
 function voteBlock() {
   const d = view.day;
   const v = d.vote;
   if (!v) return '';
   const mine = v.yourVote;
-  return `<div class="panel vote">
-    <p class="big"><b>${pname(v.nominator)}</b> nominated <b>${pname(v.nominee)}</b></p>
-    <p class="small muted">${v.voted.length} voted so far · ${d.threshold} needed${d.blockVotes ? ` (and more than ${d.blockVotes - 1} to beat the current block)` : ''}</p>
-    ${v.canVote ? `<div class="row"><button class="grow ${mine === true ? 'selected' : ''} primary" data-action="vote" data-yes="1">Vote YES${view.you.alive ? '' : ' (uses your ghost vote)'}</button><button class="grow ${mine === false ? 'selected' : ''}" data-action="vote" data-yes="0">No</button></div>` : `<p class="muted">${esc(v.blockedReason ?? 'You have no vote left.')}</p>`}
-    ${view.isHost ? '<button class="small block" data-action="closeVote" style="margin-top:8px">Close vote now (host)</button>' : ''}
-  </div>`;
+  return `<section class="panel vote">
+    <h3 class="vote-head">${icon('scales')}The vote</h3>
+    <p class="vote-line"><b>${pname(v.nominator)}</b> <span class="muted">nominates</span> <b class="nominee-name">${pname(v.nominee)}</b></p>
+    <p class="small muted center">${v.voted.length} voted so far · ${d.threshold} needed${d.blockVotes ? ` · more than ${d.blockVotes - 1} to beat the current block` : ''}</p>
+    ${v.canVote ? `<div class="row"><button class="grow primary ${mine === true ? 'selected' : ''}" data-action="vote" data-yes="1">${icon('hand')}Execute${view.you.alive ? '' : ' (ghost vote)'}</button><button class="grow ${mine === false ? 'selected' : ''}" data-action="vote" data-yes="0">Spare</button></div>` : `<p class="muted center">${esc(v.blockedReason ?? 'You have no vote left.')}</p>`}
+    ${view.isHost ? '<button class="small block quiet" data-action="closeVote">Close the vote now (host)</button>' : ''}
+  </section>`;
 }
 
 function townTab() {
@@ -330,33 +393,37 @@ function townTab() {
   const you = view.you;
   let actionHtml = '';
   if (ui.mode === 'nominate') {
-    actionHtml = `<div class="panel"><p class="big">Who do you nominate?</p>${playerPicker({ allowSelf: true, allowDead: true, exclude: d.nominees })}<p class="small muted center">Players already nominated today are greyed out.</p>
-      <div class="row"><button class="primary grow" data-action="doNominate" ${ui.selected.length === 1 ? '' : 'disabled'}>Nominate</button><button data-action="cancel">Cancel</button></div></div>`;
+    actionHtml = `<section class="panel"><p class="prompt">Who do you nominate?</p>${playerPicker({ allowSelf: true, allowDead: true, exclude: d.nominees })}<p class="small muted center">Players already nominated today are greyed out.</p>
+      <div class="row"><button class="primary grow" data-action="doNominate" ${ui.selected.length === 1 ? '' : 'disabled'}>Nominate</button><button data-action="cancel">Cancel</button></div></section>`;
   } else if (ui.mode?.ability) {
     const a = d.actions.find((x) => x.characterId === ui.mode.ability);
-    actionHtml = a ? `<div class="panel"><p class="muted small">${esc(a.label)}</p>${a.prompt ? promptUI(a.prompt, 'doAbility') : `<button class="primary block" data-action="doAbility">Use it</button>`}<button class="block" data-action="cancel" style="margin-top:8px">Cancel</button></div>` : '';
+    actionHtml = a ? `<section class="panel"><h3>${esc(a.label)}</h3>${a.prompt ? promptUI(a.prompt, 'doAbility') : `<button class="primary block" data-action="doAbility">Use it</button>`}<button class="block quiet" data-action="cancel">Cancel</button></section>` : '';
   } else if (!d.vote) {
     const canNominate = you.alive && !d.nominators.includes(you.id);
     actionHtml = `<div class="stack">
-      ${canNominate ? '<button class="primary block" data-action="nominate">Nominate someone</button>' : ''}
-      ${d.actions.length ? `<details class="panel"><summary>Public abilities (use or bluff)</summary><div class="stack" style="margin-top:8px">${d.actions.map((a) => `<button class="block" data-action="ability" data-id="${a.characterId}">${esc(a.label)}</button>`).join('')}</div></details>` : ''}
-      ${view.isHost && dayDeadline != null ? '<div class="row"><button class="grow" data-action="addTime" data-min="1">⏱️ +1 min (host)</button><button class="grow" data-action="addTime" data-min="-1">−1 min</button></div>' : ''}
-      ${view.isHost ? '<button class="danger block" data-action="endDay">End the day (host)</button>' : ''}
+      ${canNominate ? `<button class="primary block big-btn" data-action="nominate">${icon('scales')}Nominate someone</button>` : ''}
+      ${d.actions.length ? `<details class="panel"><summary>Public abilities <span class="muted">· use or bluff</span></summary><div class="stack">${d.actions.map((a) => `<button class="block" data-action="ability" data-id="${a.characterId}">${esc(a.label)}</button>`).join('')}</div></details>` : ''}
+      ${view.isHost ? `<div class="host-bar">
+        ${dayDeadline != null ? `<button class="small" data-action="addTime" data-min="1">${icon('plus')}1 min</button><button class="small" data-action="addTime" data-min="-1">${icon('minus')}1 min</button>` : ''}
+        <button class="small danger grow" data-action="endDay">End the day</button>
+      </div>` : ''}
     </div>`;
   }
-  const blockHtml = d.block ? `<p>⚖️ About to be executed: <b>${pname(d.block)}</b> (${d.blockVotes} votes)</p>` : '<p class="muted">Nobody is about to be executed.</p>';
+  const blockHtml = d.block
+    ? `<p class="block-line">${icon('scales')}<span><b>${pname(d.block)}</b> is about to be executed <span class="muted">(${d.blockVotes} votes)</span></span></p>`
+    : `<p class="block-line muted">${icon('scales')}<span>Nobody is about to be executed.</span></p>`;
   const alive = view.players.filter((p) => p.alive).length;
-  const circle = ui.mode ? '' : seatCircle({ center: `<b>Day ${view.dayNumber}</b>${dayDeadline != null ? `<br>${timer()}` : ''}<br><span class="small muted">${alive} alive · ${d.threshold} votes to execute</span>` });
-  return `${circle}${voteBlock()}${actionHtml}<div class="panel">${blockHtml}</div>${chatPanel()}<h2>What happened</h2>${log()}`;
+  const circle = ui.mode ? '' : seatCircle({ center: `${timerRing()}${dayDeadline != null ? timer() : `<div class="center-day">${alive} alive</div>`}<div class="center-meta">${dayDeadline != null ? `${alive} alive · ` : ''}${d.threshold} votes to execute</div>` });
+  return `${circle}${voteBlock()}${actionHtml}<section class="panel slim">${blockHtml}</section>${chatPanel()}<h2>${icon('quill')}What happened</h2>${chronicle(view.publicLog ?? [])}`;
 }
 
 function chatPanel() {
   const msgs = (view.chat ?? []).slice(-60);
-  return `<div class="panel">
-    <h3 style="margin-top:0">Table talk</h3>
-    <div class="chat" id="chatBox">${msgs.map((m) => `<p class="${m.from === view.you.id ? 'mine' : ''}"><b>${esc(m.name)}</b> ${esc(m.text)}</p>`).join('') || '<p class="muted small">Nobody has said anything yet.</p>'}</div>
-    <form class="row" data-form="say" style="margin-top:8px"><input id="chatInput" class="grow" placeholder="Say something…" maxlength="300" autocomplete="off"><button class="primary">Send</button></form>
-  </div>`;
+  return `<section class="panel">
+    <h3>Table talk</h3>
+    <div class="chat" id="chatBox">${msgs.map((m) => `<p class="${m.from === view.you.id ? 'mine' : ''}"><b>${esc(m.name)}</b>${esc(m.text)}</p>`).join('') || '<p class="muted small center">Nobody has said anything yet.</p>'}</div>
+    <form class="row chat-form" data-form="say"><input id="chatInput" class="grow" placeholder="Say something…" maxlength="300" autocomplete="off"><button class="primary">Send</button></form>
+  </section>`;
 }
 
 function meTab() {
@@ -364,50 +431,53 @@ function meTab() {
   const hidden = !ui.showCharacter;
   const evil = you.bluff !== undefined;
   const good = view.script.filter((c) => c.team === 'townsfolk' || c.team === 'outsider');
-  const bluffHtml = evil ? `<div class="panel">
-      <h2>Your bluff</h2>
-      <p class="small muted">Which character are you claiming? If "back me up" is on, the Storyteller tries to make drunk or poisoned players' false information match your story.</p>
+  const bluffHtml = evil ? `<section class="panel">
+      <h2>${icon('mask')}Your bluff</h2>
+      <p class="small muted">Which character are you claiming? With "back me up", drunk or poisoned players' false information tries to match your story.</p>
       <select id="bluffChar"><option value="">— none —</option>${good.map((c) => `<option value="${c.id}" ${you.bluff?.character === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
-      <label class="row" style="margin-top:8px"><input type="checkbox" id="bluffBackup" ${you.bluff?.backup !== false ? 'checked' : ''}> Back me up</label>
-      <button class="block" data-action="saveBluff" style="margin-top:8px">Save bluff</button>
-      ${you.bluff ? `<p class="small">Current: <b>${esc(view.script.find((c) => c.id === you.bluff.character)?.name)}</b>${you.bluff.backup ? ' (backed up)' : ''}</p>` : ''}
-    </div>` : '';
-  return `<div class="panel">${hidden ? '<button class="block" data-action="toggleChar">Show my character (keep the screen hidden)</button>' : `${characterCard(you.character, you.alignment)}<button class="block" data-action="toggleChar" style="margin-top:8px">Hide</button>`}</div>
+      <label class="check"><input type="checkbox" id="bluffBackup" ${you.bluff?.backup !== false ? 'checked' : ''}> Back me up</label>
+      <button class="block" data-action="saveBluff">Save bluff</button>
+      ${you.bluff ? `<p class="small">Claiming: <b>${esc(view.script.find((c) => c.id === you.bluff.character)?.name)}</b>${you.bluff.backup ? ' · backed up' : ''}</p>` : ''}
+    </section>` : '';
+  const notes = you.inbox.map((m) => ({ when: m.when, text: m.text }));
+  return `<section class="panel">${hidden
+    ? `<button class="block reveal-btn" data-action="toggleChar">${icon('eye')}Show my character<span class="small muted">keep the screen hidden</span></button>`
+    : `${characterCard(you.character, you.alignment)}<button class="block quiet" data-action="toggleChar">${icon('eyeClosed')}Hide</button>`}</section>
     ${bluffHtml}
-    <h2>My notes</h2>
-    <div class="log">${[...you.inbox].reverse().map((m) => `<p><span class="when">${esc(m.when)}</span>${esc(m.text)}</p>`).join('') || '<p class="muted">Nothing yet.</p>'}</div>`;
+    <h2>${icon('quill')}My notes</h2>
+    ${chronicle(notes)}`;
 }
 
 function charactersTab() {
   return ['townsfolk', 'outsider', 'minion', 'demon', 'fabled'].map((t) => {
     const cs = [...view.script, ...(view.fabled ?? [])].filter((c) => c.team === t);
-    return cs.length ? `<h3 class="team-${t}">${teamLabel[t]}</h3><div class="panel">${cs.map((c) => `<div class="list-item"><b>${esc(c.name)}</b><br><span class="small">${esc(c.ability)}</span></div>`).join('')}</div>` : '';
+    return cs.length ? `<h3 class="team-${t}">${teamLabel[t]}</h3><section class="panel">${cs.map((c) => `<div class="char-row">${token(c, { size: 'token-small' })}<span class="grow"><b>${esc(c.name)}</b><span class="small">${esc(c.ability)}</span></span></div>`).join('')}</section>` : '';
   }).join('');
 }
 
 function dayScreen() {
-  const tabs = [['town', 'Town'], ['me', 'Me'], ['chars', 'Characters']];
   const content = ui.tab === 'me' ? meTab() : ui.tab === 'chars' ? charactersTab() : townTab();
-  return `<h1 class="row"><span class="grow">☀️ Day ${view.dayNumber}</span>${timer()}</h1>
-    ${view.you.alive ? '' : '<p class="muted">You are dead. You can still talk, and you have ' + (view.you.ghostVote ? 'one ghost vote left.' : 'no votes left.') + '</p>'}
-    <div class="tabs">${tabs.map(([k, l]) => `<button class="${ui.tab === k ? 'active' : ''}" data-action="tab" data-id="${k}">${l}</button>`).join('')}</div>${content}`;
+  return `${title(`Day ${roman(view.dayNumber)}`, { iconName: 'sun' })}
+    ${view.you.alive ? '' : `<p class="dead-note">${icon('ghost')}You are dead. You can still talk${view.you.ghostVote ? ', and you have one ghost vote left.' : ', but you have no vote left.'}</p>`}
+    ${content}`;
+}
+
+/** The Town / Me / Characters bar at the bottom of the day screen. */
+function navBar() {
+  const tabs = [['town', 'Town', 'town'], ['me', 'Me', 'mask'], ['chars', 'Characters', 'book']];
+  return `<nav class="navbar">${tabs.map(([k, l, ic]) => `<button class="${ui.tab === k ? 'active' : ''}" data-action="tab" data-id="${k}">${icon(ic)}<span>${l}</span></button>`).join('')}</nav>`;
 }
 
 function endScreen() {
-  return `<h1 class="center">${view.winner === 'good' ? '😇 Good wins!' : '😈 Evil wins!'}</h1>
-    <div class="panel">${view.grimoire.map((g) => `<div class="list-item row"><span class="grow ${g.alive ? '' : 'player dead'}">${esc(g.name)}</span><span>${esc(g.character)}${g.believes ? ` <span class="small muted">(thought: ${esc(g.believes)})</span>` : ''} <span class="badge ${g.alignment}">${g.alignment}</span></span></div>`).join('')}</div>
-    ${view.isHost ? '<button class="primary block" data-action="newGame">New game, same players</button>' : ''}
-    <h2>Everything that happened</h2>${storytellerLog()}`;
-}
-
-function storytellerLog() {
-  const items = view.storytellerLog ?? [];
-  let last = null;
-  return `<div class="log st-log">${items.map((l) => {
-    const head = l.when !== last ? `<h3>${esc(l.when)}</h3>` : '';
-    last = l.when;
-    return `${head}<p>${esc(l.text)}</p>`;
-  }).join('') || '<p class="muted">Nothing yet.</p>'}</div>`;
+  const good = view.winner === 'good';
+  return `<div class="verdict ${good ? 'good' : 'evil'}">${icon(good ? 'sun' : 'skull', 'verdict-icon')}<h1>${good ? 'Good wins' : 'Evil wins'}</h1><div class="rule" aria-hidden="true"><span></span></div></div>
+    <h2>The Grimoire</h2>
+    <div class="grimoire">${view.grimoire.map((g) => {
+      const c = [...view.script, ...(view.fabled ?? [])].find((x) => x.name === g.character) ?? { name: g.character, team: g.alignment === 'evil' ? 'demon' : 'townsfolk' };
+      return `<div class="grim ${g.alive ? '' : 'dead'}">${token(c)}<b>${esc(g.name)}</b><span class="small team-${c.team}">${esc(g.character)}</span>${g.believes ? `<span class="small muted">thought: ${esc(g.believes)}</span>` : ''}</div>`;
+    }).join('')}</div>
+    ${view.isHost ? '<button class="primary block big-btn" data-action="newGame">New game, same players</button>' : ''}
+    <h2>${icon('quill')}Everything that happened</h2>${chronicle(view.storytellerLog ?? [], { newestFirst: false, full: true })}`;
 }
 
 /** Host only: let a bot play for someone who left or whose phone died, so the game doesn't stall. */
@@ -415,19 +485,18 @@ function seatsPanel() {
   const humans = view.lobby.filter((p) => !p.bot && p.id !== view.host);
   if (!humans.length) return '';
   const offline = humans.filter((p) => !p.online).length;
-  return `<details class="panel" style="margin-top:32px" ${offline ? 'open' : ''}>
-    <summary>Players${offline ? ` — ⚠️ ${offline} offline` : ''} (host)</summary>
+  return `<details class="panel host-panel" ${offline ? 'open' : ''}>
+    <summary>${icon('crown')}Players${offline ? ` <span class="tag warn">${offline} offline</span>` : ''}</summary>
     <p class="small muted">If someone left or their phone died, a bot can play their seat so the game goes on.</p>
-    ${humans.map((p) => `<div class="row list-item"><span class="grow">${esc(p.name)} ${p.online ? '' : '<span class="badge">offline</span>'}</span><button class="small" data-action="botTakeOver" data-id="${p.id}">🤖 Bot takes over</button></div>`).join('')}
+    ${humans.map((p) => `<div class="row seat-row"><span class="grow">${esc(p.name)} ${p.online ? '' : '<span class="tag warn">offline</span>'}</span><button class="small" data-action="botTakeOver" data-id="${p.id}">${icon('automaton')}Bot takes over</button></div>`).join('')}
   </details>`;
 }
 
 function storytellerScreen() {
-  return `<h1>🕵️ Storyteller log</h1>
-    <p class="small muted">Everything that has happened, secrets included. Newest at the bottom.</p>
+  return `${title('Storyteller log', { iconName: 'eye', sub: 'Everything that has happened, secrets included' })}
     <button class="block" data-action="closeLog">Close</button>
-    ${storytellerLog()}
-    <button class="block" data-action="closeLog" style="margin-top:12px">Close</button>`;
+    ${chronicle(view.storytellerLog ?? [], { newestFirst: false, full: true })}
+    <button class="block" data-action="closeLog">Close</button>`;
 }
 
 /**
@@ -464,14 +533,17 @@ function render() {
   if (document.activeElement?.tagName === 'SELECT' && app.contains(document.activeElement)) { renderDeferred = true; return; }
   renderDeferred = false;
   const night = view?.phase === 'night';
+  // The whole page changes mood with the phase: candlelit by day, moonlit by night.
   document.body.classList.toggle('night', night);
+  document.body.classList.toggle('day', view?.phase === 'day');
+  document.body.classList.toggle('ended', view?.phase === 'ended');
   // Reset selection whenever a new prompt appears.
   const key = night ? `${view.nightNumber}-${view.night.stage}-${JSON.stringify(view.night.prompt)}` : null;
   if (key !== ui.lastPromptKey) { ui.selected = []; ui.lastPromptKey = key; }
   if (view?.phase !== 'day') ui.mode = null;
 
   let html = '';
-  if (!view) html = saved()?.playerId ? '<p class="center muted" style="margin-top:40vh">Reconnecting to your game…</p>' : homeScreen();
+  if (!view) html = saved()?.playerId ? `<div class="sleeping loading">${icon('hourglass', 'sleep-icon')}<p>Reconnecting to your game…</p></div>` : homeScreen();
   else if (view.phase === 'lobby') html = lobbyScreen();
   else if (night) html = nightScreen();
   else if (view.phase === 'day') html = dayScreen();
@@ -479,11 +551,15 @@ function render() {
   if (ui.showLog && view?.storytellerLog && view.phase !== 'ended') html = storytellerScreen();
   const seats = view?.isHost && ['night', 'day'].includes(view.phase) && !ui.showLog ? seatsPanel() : '';
   const cheatBtn = view?.isHost && view.storytellerLog && !['lobby', 'ended'].includes(view.phase) && !ui.showLog
-    ? '<button class="small block" data-action="openLog" style="margin-top:32px;opacity:.6">🕵️ Storyteller log (shows all secrets)</button>' : '';
-  const leaveBtn = saved()?.room && (view || saved()?.playerId) ? `<button class="small block" data-action="leave" style="margin-top:32px;opacity:.6">${room ? 'End game & stop hosting' : 'Leave game'}</button>` : '';
+    ? `<button class="small block quiet" data-action="openLog">${icon('eye')}Storyteller log · shows all secrets</button>` : '';
+  const leaveBtn = saved()?.room && (view || saved()?.playerId) ? `<button class="small block quiet" data-action="leave">${room ? 'End game & stop hosting' : 'Leave game'}</button>` : '';
+  const footer = cheatBtn || leaveBtn ? `<footer class="footer">${cheatBtn}${leaveBtn}</footer>` : '';
+  const nav = view?.phase === 'day' && !ui.showLog ? navBar() : '';
+  document.body.classList.toggle('with-nav', !!nav);
   const kept = keepUserState();
-  app.innerHTML = statusBar() + html + seats + cheatBtn + leaveBtn;
+  app.innerHTML = statusBar() + html + seats + footer + nav;
   kept.restore();
+  phaseCurtain();
   if (view?.phase !== 'lobby') { ui.script = null; ui.scriptId = null; }
 }
 

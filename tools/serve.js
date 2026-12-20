@@ -12,9 +12,10 @@ const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.
 
 await build();
 http.createServer(async (req, res) => {
-  const p = path.normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname));
-  const full = path.join(root, p.endsWith('/') ? p + 'index.html' : p);
-  if (!full.startsWith(root)) return res.writeHead(403).end();
+  let pathname = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+  if (pathname.endsWith('/')) pathname += 'index.html'; // check before normalize: on Windows it turns '/' into '\'
+  const full = path.join(root, path.normalize(pathname));
+  if (full !== root && !full.startsWith(root + path.sep)) return res.writeHead(403).end();
   try {
     const body = await readFile(full);
     res.writeHead(200, { 'content-type': MIME[path.extname(full)] ?? 'application/octet-stream', 'cache-control': 'no-cache' }).end(body);
