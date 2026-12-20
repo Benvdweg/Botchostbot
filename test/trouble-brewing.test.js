@@ -187,3 +187,51 @@ test('Spy sees the Grimoire on the first night', () => {
   resolveNight(game);
   assert.match(game.night.messages.p1.join(' '), /Grimoire:.*Imp.*Spy/);
 });
+
+test('Scarlet Woman does not take over when poisoned, or with fewer than five alive', () => {
+  const poisoned = fixedGame(['imp', 'scarletwoman', 'villager', 'villager', 'villager']);
+  poisoned.start();
+  finishNight(poisoned);
+  poisoned.addStatus(poisoned.player('p1'), 'poisoned', { expires: 'never' });
+  poisoned.kill(poisoned.player('p0'), { cause: 'execution' });
+  assert.equal(poisoned.player('p1').character, 'scarletwoman');
+  assert.equal(poisoned.winner, 'good');
+
+  const four = fixedGame(['imp', 'scarletwoman', 'villager', 'villager']);
+  four.start();
+  finishNight(four);
+  four.kill(four.player('p0'), { cause: 'execution' });
+  assert.equal(four.player('p1').character, 'scarletwoman');
+  assert.equal(four.winner, 'good');
+});
+
+test('Scarlet Woman takes over from any Demon, not only the Imp', () => {
+  const demon = { id: 'testdemon', name: 'Test Demon', team: 'demon', ability: '' };
+  const game = new Game({
+    players: ['a', 'b', 'c', 'd', 'e'].map((id) => ({ id, name: id })),
+    characters: { ...characters, testdemon: demon },
+    script: ['testdemon', 'scarletwoman', 'villager'],
+    rng: seeded(3),
+  });
+  game.assignCharacters = function () {
+    ['testdemon', 'scarletwoman', 'villager', 'villager', 'villager'].forEach((c, i) => {
+      this.players[i].character = c;
+      this.players[i].alignment = i < 2 ? 'evil' : 'good';
+    });
+  };
+  game.start();
+  game.kill(game.player('a'), { cause: 'execution' });
+  assert.equal(game.player('b').character, 'testdemon');
+  assert.equal(game.winner, null);
+});
+
+test('a drunk/poisoned Chef gets a wrong number even with only one evil player', () => {
+  for (let seed = 1; seed <= 20; seed++) {
+    const game = fixedGame(['chef', 'imp', 'villager', 'villager', 'villager']);
+    game.rng = seeded(seed);
+    game.start();
+    game.addStatus(game.player('p0'), 'poisoned', { expires: 'never' });
+    resolveNight(game);
+    assert.match(game.night.messages.p0.join(' '), /^1 pair/);
+  }
+});

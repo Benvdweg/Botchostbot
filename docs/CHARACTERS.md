@@ -42,6 +42,7 @@ Then add the id to a script in `scripts/` (or tick it in the lobby).
 | `modifyCounts(counts)` | Change how many of each team are in play (e.g. more Outsiders). |
 | `registration(ctx)` | How this player *appears* to other abilities. |
 | `onDeath(ctx, { cause })` | Runs when this player dies. |
+| `onOtherDeath(ctx, { player, cause, by })` | Runs for everyone else when a player dies (before the dying player's `onDeath`), e.g. a Minion who takes over when the Demon dies. |
 | `preventDeath(ctx, { cause })` | Return `true` to survive a death. |
 | `onNominated(ctx, { nominator })` | Runs when this player is nominated. Return `false` to cancel the vote. |
 | `onExecuted(ctx)` | Runs when executed. Return `false` to handle it yourself (e.g. don't die). |

@@ -6,6 +6,15 @@
 export const BOT_NAMES = ['Alva', 'Bosse', 'Cissi', 'Dante', 'Edith', 'Frans', 'Greta', 'Hugo', 'Ines', 'Julius', 'Klara', 'Love', 'Maja', 'Nils', 'Olga'];
 
 const pick = (arr, rnd) => arr[Math.floor(rnd() * arr.length)];
+/** A fair shuffle (Fisher–Yates). */
+function shuffle(arr, rnd) {
+  const a = [...arr];
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(rnd() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
 
 function choosePlayers(game, me, prompt, rnd) {
   const n = prompt.count ?? 1;
@@ -30,7 +39,7 @@ function choosePlayers(game, me, prompt, rnd) {
     const soft = options.filter((p) => !tough(p));
     if (soft.length >= n) options = soft;
   }
-  const chosen = [...options].sort(() => rnd() - 0.5).slice(0, n).map((p) => p.id);
+  const chosen = shuffle(options, rnd).slice(0, n).map((p) => p.id);
   if (game.phase === 'night' && game.teamOf(me) === 'demon') (me.data.botAttacks ??= []).push(...chosen);
   return chosen;
 }
@@ -178,7 +187,7 @@ function angriest(game, bots) {
       const t = game.player(id);
       if (!t.alive || d.nominees.includes(id)) continue;
       if (me.alignment === 'evil' && t.alignment === 'evil') continue; // never your own team
-      if (a.score >= 3 && (!best || a.score > best.score)) best = { me, target: t, score: a.score, reason: a.reasons.sort()[0] };
+      if (a.score >= 3 && (!best || a.score > best.score)) best = { me, target: t, score: a.score, reason: [...a.reasons].sort()[0] };
     }
   }
   return best;
@@ -251,11 +260,11 @@ export function botStep(game, botIds, rnd = Math.random, now = Date.now()) {
   if (!angry) return { acted: false, wakeIn: null };
   if (now < mem.nextNominationAt) return { acted: false, wakeIn: mem.nextNominationAt - now + 50 };
   const { me: nominator, target, reason } = angry;
-  mem.nominations[key] = done + 1;
   mem.nextNominationAt = now + 12000;
   act(() => {
     game.nominate(nominator.id, target.id); // throws (and says nothing) if not allowed
-    game.say(nominator.id, `I nominate ${target.name} — ${reason}.`);
+    mem.nominations[key] = done + 1; // only count nominations that happened
+    if (game.phase === 'day') game.say(nominator.id, `I nominate ${target.name} — ${reason}.`);
   });
-  return { acted: true, wakeIn: null };
+  return { acted, wakeIn: null };
 }

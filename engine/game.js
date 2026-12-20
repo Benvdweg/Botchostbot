@@ -4,8 +4,9 @@
 
 import { countsFor, TEAMS, alignmentOfTeam } from './teams.js';
 import { makeContext } from './context.js';
+import { GameError } from './errors.js';
 
-export class GameError extends Error {}
+export { GameError };
 
 export class Game {
   /**
@@ -416,6 +417,12 @@ export class Game {
     target.alive = false;
     if (this.phase === 'night') this.night.deaths.push(target.id);
     else if (cause !== 'execution') this.announce(`${target.name} dies.`);
+    // Others react first (e.g. a Scarlet Woman taking over), then the dying player's own ability.
+    for (const other of this.players) {
+      if (other === target) continue;
+      const d = this.def(this.actingCharacter(other));
+      if (d.onOtherDeath) this.runSafely(other, () => d.onOtherDeath(makeContext(this, other, { characterId: d.id }), { player: target, cause, by }));
+    }
     const acting = this.def(this.actingCharacter(target));
     this.runSafely(target, () => acting.onDeath?.(makeContext(this, target, { characterId: acting.id }), { cause, by }));
     this.checkWin();

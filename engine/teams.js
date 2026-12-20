@@ -1,3 +1,5 @@
+import { GameError } from './errors.js';
+
 // How many of each team are in play for a given number of players.
 // 3 and 4 players are only meant for testing.
 export const TEAM_COUNTS = {
@@ -27,7 +29,7 @@ export function alignmentOfTeam(team) {
 export function countsFor(playerCount) {
   const n = Math.min(playerCount, 15);
   const c = TEAM_COUNTS[n];
-  if (!c) throw new Error(`Need at least 3 players (have ${playerCount}).`);
+  if (!c) throw new GameError(`Need at least 3 players (have ${playerCount}).`);
   // Above 15 players, extra players become townsfolk.
   return { ...c, townsfolk: c.townsfolk + Math.max(0, playerCount - 15) };
 }

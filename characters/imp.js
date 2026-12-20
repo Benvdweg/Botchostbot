@@ -10,22 +10,12 @@ export default {
       ctx.kill(targetId, { cause: 'demon' });
     },
   },
+  // Killing yourself passes the role to a living Minion.
+  // (A Scarlet Woman takes over by herself — see scarletwoman.js — and that happens first.)
   onDeath(ctx, { cause, by }) {
-    if (cause === 'demon' && by === ctx.me.id) {
-      if (ctx.impaired) return;
-      const minions = ctx.alivePlayers().filter((p) => ctx.teamOf(p) === 'minion');
-      const scarletWoman = ctx.alivePlayers().length >= 4
-        ? minions.find((p) => ctx.trueCharacter(p) === 'scarletwoman')
-        : null;
-      const heir = scarletWoman ?? ctx.pick(minions);
-      if (heir) ctx.changeCharacter(heir, ctx.characterId);
-      return;
-    }
-
-    if (ctx.alivePlayers().length < 4) return;
-    const scarletWoman = ctx.alivePlayers().find((p) => (
-      ctx.trueCharacter(p) === 'scarletwoman' && !ctx.isImpaired(p)
-    ));
-    if (scarletWoman) ctx.changeCharacter(scarletWoman, ctx.characterId);
+    if (cause !== 'demon' || by !== ctx.me.id || ctx.impaired) return;
+    if (ctx.alivePlayers().some((p) => ctx.teamOf(p) === 'demon')) return; // someone already took over
+    const heir = ctx.pick(ctx.alivePlayers().filter((p) => ctx.teamOf(p) === 'minion'));
+    if (heir) ctx.changeCharacter(heir, ctx.characterId);
   },
 };

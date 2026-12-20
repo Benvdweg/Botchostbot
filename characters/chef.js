@@ -1,4 +1,4 @@
-import { pairInfo, numberInfo, yesNoInfo, characterInfo } from '../engine/helpers.js';
+import { numberInfo } from '../engine/helpers.js';
 
 export default {
   name: 'Chef',
@@ -9,10 +9,11 @@ export default {
     resolve(ctx) {
       const n = evilAdjacencies(ctx);
       const evilCount = ctx.players().filter((p) => p.alignment === 'evil').length;
-      numberInfo(ctx, n, { min: 0, max: evilCount-1, format: (x) => `${x} pair(s) of evil players sit next to each other.` });
+      // At least 0–1, so a drunk/poisoned Chef always has a wrong number to get.
+      numberInfo(ctx, n, { min: 0, max: Math.max(1, evilCount - 1), format: (x) => `${x} pair(s) of evil players sit next to each other.` });
     },
-  }
-}
+  },
+};
 
 function evilAdjacencies(ctx) {
   const players = ctx.players(); // seat order, dead players included

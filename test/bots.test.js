@@ -86,3 +86,21 @@ test('bots nominate only when angry: a false claim of my character makes me nomi
   assert.ok(g.day.nominees.includes(human.id), 'the liar gets nominated');
   assert.ok(g.chat.some((m) => m.text.includes(`I nominate ${human.name}`)), 'with a reason in the chat');
 });
+
+test('a bot nomination that fails does not use up one of the day\'s two nominations', () => {
+  let seed = 5;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
+  const players = Array.from({ length: 5 }, (_, i) => ({ id: `b${i}`, name: `Bot${i}` }));
+  const g = new Game({ players, characters, rng: rnd });
+  g.start();
+  const ids = players.map((p) => p.id);
+  for (let i = 0; i < 100 && g.phase !== 'day'; i++) botStep(g, ids, rnd, 0);
+  assert.equal(g.phase, 'day');
+  const nominate = g.nominate;
+  g.nominate = () => { throw new Error('nope'); };
+  // Make every bot furious with someone, so they try to nominate.
+  g.data.bots.grudges = Object.fromEntries(ids.map((id, i) => [id, { [ids[(i + 1) % ids.length]]: 5 }]));
+  for (let i = 0; i < 20; i++) botStep(g, ids, rnd, i * 60000);
+  assert.equal(g.data.bots.nominations[`day${g.dayNumber}`] ?? 0, 0);
+  g.nominate = nominate;
+});
