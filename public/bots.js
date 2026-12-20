@@ -64,20 +64,9 @@ function wantsToVote(game, me, nominee, rnd) {
 
 // ---------- table talk ----------
 
-// "I'm the Chef", "im the chef", "I am the Chef!" …
-const claimRe = /\bI(?:'|’)?m the ([\p{L}' -]+?)(?:[.!,?]|$)|\bI am the ([\p{L}' -]+?)(?:[.!,?]|$)/iu;
-
 /** Who claimed which character in the chat: playerId -> character name (as on the script). */
 function claims(game) {
-  const out = {};
-  const names = Object.values(game.defs).map((d) => d.name);
-  for (const m of game.chat ?? []) {
-    const c = m.text.match(claimRe);
-    const said = (c?.[1] ?? c?.[2])?.trim().toLowerCase();
-    const name = said && names.find((n) => n.toLowerCase() === said);
-    if (name) out[m.from] = name;
-  }
-  return out;
+  return Object.fromEntries(Object.entries(game.claims()).map(([id, ch]) => [id, game.def(ch).name]));
 }
 
 const EVIL = ['minion', 'demon'];
@@ -100,7 +89,7 @@ function anger(game, me) {
 
   if (me.alignment === 'good') {
     // Two people claiming the same character — one of them is lying.
-    const mine = game.def(game.shownCharacter(me)).name;
+    const mine = game.def(game.actingCharacter(me)).name;
     const byName = {};
     for (const [id, name] of Object.entries(claimed)) (byName[name] ??= []).push(id);
     for (const [name, ids] of Object.entries(byName)) {
@@ -168,7 +157,7 @@ function talk(game, me, firstTime, rnd) {
     if (!characterId) return null;
     info = fakeInfo(game, me, characterId, rnd);
   } else {
-    characterId = game.shownCharacter(me); // a drunk bot believes its fake character
+    characterId = game.actingCharacter(me); // a drunk bot believes its fake character
     if (['minion', 'demon'].includes(game.def(characterId).team)) return null; // a Lunatic thinks it's evil: it keeps quiet
     info = me.inbox.filter((m) => m.when === `Night ${game.dayNumber}` && !m.text.startsWith('⚠️')).map((m) => m.text);
   }

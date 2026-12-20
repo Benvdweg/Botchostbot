@@ -25,11 +25,16 @@ export default {
   firstNight: ability,
   otherNights: ability,
   onSetup(ctx) {
-    const goodPlayers = ctx.players().filter((p) => ctx.alignmentOf(p) === 'good');
-    const redHerring = ctx.pick(goodPlayers);
+    const redHerring = ctx.pick(ctx.players().filter((p) => ctx.alignmentOf(p) === 'good'));
     if (redHerring) {
-      ctx.globalData.fortuneTellerRedHerring ??= {};
-      ctx.globalData.fortuneTellerRedHerring[ctx.me.id] = redHerring.id;
+      ctx.data.redHerring = redHerring.id;
+      ctx.secret(`${ctx.name(redHerring)} is the Fortune Teller's red herring.`);
     }
+  },
+  // The red herring registers as the Demon to this Fortune Teller only.
+  seesAs(ctx, player) {
+    if (ctx.impaired || player.id !== ctx.data.redHerring) return;
+    const demon = ctx.scriptCharacters('demon')[0];
+    if (demon) return { character: demon, alignment: 'evil' };
   },
 };

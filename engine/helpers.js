@@ -85,19 +85,7 @@ export function characterInfo(ctx, player, { template = (name, ch) => `${name} i
   return id;
 }
 
-// "I'm the Chef", "im the chef", "I am the Chef!" …
-const claimRe = /\bI(?:'|’)?m the ([\p{L}' -]+?)(?:[.!,?]|$)|\bI am the ([\p{L}' -]+?)(?:[.!,?]|$)/iu;
-
 /** The character a player last claimed in the table talk (e.g. "I'm the Chef"), or null. */
 export function claimedCharacter(ctx, player) {
-  const p = ctx.player(player);
-  let claimed = null;
-  for (const m of ctx.game.chat ?? []) {
-    if (m.from !== p.id) continue;
-    const c = m.text.match(claimRe);
-    const said = (c?.[1] ?? c?.[2])?.trim().toLowerCase();
-    const id = said && Object.keys(ctx.game.defs).find((k) => ctx.game.defs[k].name.toLowerCase() === said);
-    if (id) claimed = id;
-  }
-  return claimed;
+  return ctx.game.claims()[ctx.player(player).id] ?? null;
 }

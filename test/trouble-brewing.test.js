@@ -103,7 +103,7 @@ test('Butler can vote only after their chosen Master votes', () => {
   finishNight(game, { p1: ['p2'] });
   game.nominate('p2', 'p3');
   assert.equal(game.viewFor('p1').day.vote.canVote, false);
-  assert.equal(game.viewFor('p1').day.vote.waitingForMasterVote, true);
+  assert.match(game.viewFor('p1').day.vote.blockedReason, /Master votes/);
   assert.throws(() => game.vote('p1', true), /Master votes/);
   game.vote('p2', false);
   assert.equal(game.viewFor('p1').day.vote.canVote, true);
@@ -173,7 +173,7 @@ test('Imp self-kill passes to the Scarlet Woman before other Minions', () => {
 test('Fortune Teller red herring registers as the Demon to that Fortune Teller', () => {
   const game = fixedGame(['imp', 'fortuneteller', 'villager', 'villager', 'villager']);
   game.start();
-  const redHerringId = game.data.fortuneTellerRedHerring.p1;
+  const redHerringId = game.player('p1').data.redHerring;
   const redHerring = game.player(redHerringId);
   assert.equal(game.registration(redHerring, game.player('p1')).team, 'demon');
   assert.equal(game.registration(redHerring, game.player('p0')).team, game.teamOf(redHerring));
@@ -234,4 +234,19 @@ test('a drunk/poisoned Chef gets a wrong number even with only one evil player',
     resolveNight(game);
     assert.match(game.night.messages.p0.join(' '), /^1 pair/);
   }
+});
+
+test("an extra night question (Ravenkeeper) survives the host saving and reloading", () => {
+  const game = fixedGame(['imp', 'ravenkeeper', 'villager', 'villager', 'villager']);
+  game.start();
+  finishNight(game);
+  game.endDay();
+  if (game.night.stage === 'reveal') ackStage(game);
+  game.answer('p0', ['p1']); // the Imp kills the Ravenkeeper
+  assert.ok(game.night.prompts.p1, 'the Ravenkeeper is asked');
+  const saved = JSON.parse(JSON.stringify(game.toJSON()));
+  const loaded = Game.fromJSON(saved, characters);
+  assert.ok(loaded.night.prompts.p1, 'still asked after reloading');
+  loaded.answer('p1', ['p0']);
+  assert.match(loaded.night.messages.p1.join(' '), /P0 is the Imp/);
 });

@@ -22,6 +22,8 @@ export function makeContext(game, me, { characterId = null, fake = false } = {})
     get nightNumber() { return game.nightNumber; },
     get dayNumber() { return game.dayNumber; },
     get isFirstNight() { return game.phase === 'night' && game.nightNumber === 1; },
+    /** How a player voted in the current vote: true, false, or undefined (not yet / no vote). */
+    voteOf: (p) => game.day?.vote?.votes[resolve(p).id],
     get dayEndedWithoutExecution() { return game.phase === 'day' && !!game.day?.endedWithoutExecution; },
 
     // --- players ---
@@ -131,9 +133,10 @@ export function makeContext(game, me, { characterId = null, fake = false } = {})
     markUsed(key = ctx.characterId) { me.used[key] = (me.used[key] ?? 0) + 1; },
 
     /** At night: ask this player (usually me) an extra question this night, e.g. when they die. */
-    ask(prompt, resolveFn, p = me) {
+    /** handler: the name of a function in this character's `answers` (survives a host reload), or a function (does not). */
+    ask(prompt, handler, p = me) {
       if (game.phase !== 'night') throw new Error('ctx.ask can only be used at night');
-      game.night.followups.push({ playerId: resolve(p).id, characterId: ctx.characterId, prompt, resolve: resolveFn });
+      game.night.followups.push({ followup: true, playerId: resolve(p).id, characterId: ctx.characterId, prompt, resolve: handler });
     },
 
     // --- bluffs (for false info) ---

@@ -54,7 +54,7 @@ test('bots claim their character in the chat, evil bots claim their bluff, and b
     assert.ok(line, `${p.name} claimed`);
     const claimed = line.text.match(/I'm the (.+?)\./)[1];
     if (p.alignment === 'evil') assert.equal(claimed, g.def(g.bluffs[p.id].character).name, 'evil claims bluff');
-    else assert.equal(claimed, g.def(g.shownCharacter(p)).name, 'good claims (believed) character');
+    else assert.equal(claimed, g.def(g.actingCharacter(p)).name, 'good claims (believed) character');
     if (p.alignment === 'evil') assert.notEqual(g.def(g.bluffs[p.id].character).team, 'demon');
   }
 });
@@ -78,7 +78,7 @@ test('bots nominate only when angry: a false claim of my character makes me nomi
   // The human claims a living good bot's character.
   const victim = g.players.find((p) => bots.includes(p.id) && p.alive && p.alignment === 'good' && !g.day.nominees.includes(human.id) && !g.day.nominators.includes(p.id));
   if (!victim || g.day.nominees.includes(human.id)) return; // unlucky seed; nothing to test
-  g.say(human.id, `I'm the ${g.def(g.shownCharacter(victim)).name}.`);
+  g.say(human.id, `I'm the ${g.def(g.actingCharacter(victim)).name}.`);
   for (let i = 0; i < 10 && !g.day.nominees.includes(human.id); i++) {
     botStep(g, bots, rnd, (t += 1) * 60000);
     if (g.day.vote && g.day.vote.nominee !== human.id) g.closeVote();

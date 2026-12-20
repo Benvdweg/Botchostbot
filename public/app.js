@@ -320,7 +320,7 @@ function voteBlock() {
   return `<div class="panel vote">
     <p class="big"><b>${pname(v.nominator)}</b> nominated <b>${pname(v.nominee)}</b></p>
     <p class="small muted">${v.voted.length} voted so far · ${d.threshold} needed${d.blockVotes ? ` (and more than ${d.blockVotes - 1} to beat the current block)` : ''}</p>
-    ${v.canVote ? `<div class="row"><button class="grow ${mine === true ? 'selected' : ''} primary" data-action="vote" data-yes="1">Vote YES${view.you.alive ? '' : ' (uses your ghost vote)'}</button><button class="grow ${mine === false ? 'selected' : ''}" data-action="vote" data-yes="0">No</button></div>` : `<p class="muted">${v.waitingForMasterVote ? 'You may only vote after your Master votes.' : 'You have no vote left.'}</p>`}
+    ${v.canVote ? `<div class="row"><button class="grow ${mine === true ? 'selected' : ''} primary" data-action="vote" data-yes="1">Vote YES${view.you.alive ? '' : ' (uses your ghost vote)'}</button><button class="grow ${mine === false ? 'selected' : ''}" data-action="vote" data-yes="0">No</button></div>` : `<p class="muted">${esc(v.blockedReason ?? 'You have no vote left.')}</p>`}
     ${view.isHost ? '<button class="small block" data-action="closeVote" style="margin-top:8px">Close vote now (host)</button>' : ''}
   </div>`;
 }
@@ -430,6 +430,34 @@ function storytellerScreen() {
     <button class="block" data-action="closeLog" style="margin-top:12px">Close</button>`;
 }
 
+/**
+ * The screen is rebuilt on every update. Keep what the user is in the middle of:
+ * text typed into any field with an id (and the cursor), and scroll positions of scroll boxes with an id.
+ * (Choices in dropdowns/checkboxes are kept in `ui` and drawn from there.)
+ */
+function keepUserState() {
+  const fields = [...app.querySelectorAll('input[id]:not([type=checkbox]):not([type=radio]), textarea[id]')]
+    .map((el) => ({ id: el.id, value: el.value, focused: document.activeElement === el, start: el.selectionStart, end: el.selectionEnd }));
+  const boxes = [...app.querySelectorAll('.chat[id], .log[id]')]
+    .map((el) => ({ id: el.id, top: el.scrollTop, atBottom: el.scrollTop + el.clientHeight >= el.scrollHeight - 20 }));
+  return {
+    restore() {
+      for (const f of fields) {
+        const el = document.getElementById(f.id);
+        if (!el) continue;
+        el.value = f.value;
+        if (f.focused) { el.focus(); try { el.setSelectionRange(f.start, f.end); } catch {} }
+      }
+      for (const b of boxes) {
+        const el = document.getElementById(b.id);
+        if (el) el.scrollTop = b.atBottom ? el.scrollHeight : b.top;
+      }
+      // A chat that just appeared starts at the newest message.
+      for (const el of app.querySelectorAll('.chat[id]')) if (!boxes.some((b) => b.id === el.id)) el.scrollTop = el.scrollHeight;
+    },
+  };
+}
+
 let renderDeferred = false;
 function render() {
   // Redrawing would close a dropdown the user has open: wait until they're done with it.
@@ -453,17 +481,9 @@ function render() {
   const cheatBtn = view?.isHost && view.storytellerLog && !['lobby', 'ended'].includes(view.phase) && !ui.showLog
     ? '<button class="small block" data-action="openLog" style="margin-top:32px;opacity:.6">🕵️ Storyteller log (shows all secrets)</button>' : '';
   const leaveBtn = saved()?.room && (view || saved()?.playerId) ? `<button class="small block" data-action="leave" style="margin-top:32px;opacity:.6">${room ? 'End game & stop hosting' : 'Leave game'}</button>` : '';
-  // Keep what you're typing (and the scroll) when the screen redraws.
-  const input = document.getElementById('chatInput');
-  const typed = input?.value ?? '';
-  const focused = document.activeElement === input;
-  const box = document.getElementById('chatBox');
-  const atBottom = !box || box.scrollTop + box.clientHeight >= box.scrollHeight - 20;
+  const kept = keepUserState();
   app.innerHTML = statusBar() + html + seats + cheatBtn + leaveBtn;
-  const input2 = document.getElementById('chatInput');
-  if (input2) { input2.value = typed; if (focused) input2.focus(); }
-  const box2 = document.getElementById('chatBox');
-  if (box2 && atBottom) box2.scrollTop = box2.scrollHeight;
+  kept.restore();
   if (view?.phase !== 'lobby') { ui.script = null; ui.scriptId = null; }
 }
 

@@ -6,7 +6,7 @@ You never have to touch the engine.
 
 The included characters contain the complete Trouble Brewing set, the characters of three
 Teensyville scripts (Lleech of Distrust, Race to the Bottom, Frankenstein's Mayor), two Fabled
-(Sentinel, Doomsayer), plus a few extra examples (Lookout, Outcast, Venomist, Villager).
+(Sentinel, Doomsayer), plus a few extra examples (Lookout, Outcast, Villager).
 
 ---
 
@@ -43,6 +43,9 @@ Then add the id to a script in `scripts/` (or tick it in the lobby).
 | `modifyCounts(counts, { playerCount, roll })` | Change how many of each team are in play (e.g. more Outsiders). `roll('key')` is a random number that stays the same while counts are worked out. |
 | `neighboursDemon: true` | This character is seated next to the Demon (Marionette). |
 | `registration(ctx)` | How this player *appears* to other abilities. |
+| `seesAs(ctx, player, registration)` | How *this* player's ability sees someone (return an override, e.g. the Fortune Teller's red herring as the Demon). |
+| `mayVote(ctx)` | Return `true`, or a reason (string) why this player may not vote right now (Butler). |
+| `answers: { name(ctx, answer) }` | Handlers for extra night questions asked with `ctx.ask(prompt, 'name')`. |
 | `onDeath(ctx, { cause })` | Runs when this player dies. |
 | `onOtherDeath(ctx, { player, cause, by })` | Runs for everyone else when a player dies (before the dying player's `onDeath`), e.g. a Minion who takes over when the Demon dies. |
 | `preventDeath(ctx, { cause })` | Return `true` to survive a death, or `'fake'` to look dead but live on (Zombuul). |
@@ -180,7 +183,8 @@ When someone bluffs, `ctx.fake` and `ctx.impaired` are `true`, so effects do not
 | `ctx.tell(text, to = me)` | private message (shown at the end of the night, saved in "My notes") |
 | `ctx.announce(text)` | public message on every phone |
 | `ctx.secret(text)` | a note only in the Storyteller log (the host's cheat view, and everyone's at the end) |
-| `ctx.ask(prompt, (ctx, answer) => …)` | at night: ask an extra question (an extra round before results) — e.g. when killed at night |
+| `ctx.ask(prompt, 'name')` | at night: ask an extra question (an extra round before results) — e.g. when killed at night. The answer goes to `answers.name(ctx, answer)` in the same character file. (A function instead of a name also works, but is lost if the host reloads.) |
+| `ctx.voteOf(p)` | how p voted in the current vote: `true`, `false`, or `undefined` |
 
 **Being drunk or poisoned**
 
@@ -300,8 +304,10 @@ onDeath(ctx, { cause, by }) {
 ```js
 onDeath(ctx) {
   if (ctx.phase !== 'night') return;
-  ctx.ask({ type: 'choosePlayers', count: 1, allowSelf: true, allowDead: true, text: 'Choose a player: learn their character.' },
-    (c, [id]) => characterInfo(c, id));
+  ctx.ask({ type: 'choosePlayers', count: 1, allowSelf: true, allowDead: true, text: 'Choose a player: learn their character.' }, 'learn');
+},
+answers: {
+  learn: (ctx, [id]) => characterInfo(ctx, id),
 },
 ```
 
@@ -335,7 +341,7 @@ A script is a list of characters for a game, in `scripts/<name>.json`:
 ```json
 {
   "name": "My first script",
-  "characters": ["baker", "my-info-role", "imp", "venomist"]
+  "characters": ["baker", "my-info-role", "imp", "poisoner"]
 }
 ```
 

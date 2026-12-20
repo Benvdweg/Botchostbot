@@ -4,11 +4,15 @@ const ability = {
   resolve(ctx, yes) {
     if (!yes) return;
     ctx.markUsed();
-    ctx.ask({ type: 'chooseCharacter', text: 'Choose a character: they are drunk for 3 nights & 3 days.' }, (c, id) => {
-      const targets = c.players().filter((p) => c.trueCharacter(p) === id);
-      if (!targets.length) c.secret(`Nobody is the ${c.characterName(id)}.`);
-      for (const p of targets) c.makeDrunk(p, { expires: c.nightNumber + 3 });
-    });
+    ctx.ask({ type: 'chooseCharacter', text: 'Choose a character: they are drunk for 3 nights & 3 days.' }, 'drunk');
+  },
+};
+
+const answers = {
+  drunk(ctx, id) {
+    const targets = ctx.players().filter((p) => ctx.trueCharacter(p) === id);
+    if (!targets.length) ctx.secret(`Nobody is the ${ctx.characterName(id)}.`);
+    for (const p of targets) ctx.makeDrunk(p, { expires: ctx.nightNumber + 3 });
   },
 };
 
@@ -18,4 +22,5 @@ export default {
   ability: 'Once per game, at night, choose a character: they are drunk for 3 nights & 3 days.',
   firstNight: ability,
   otherNights: ability,
+  answers,
 };

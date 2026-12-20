@@ -14,7 +14,10 @@ export default {
         allowDead: true,
         text: 'Choose a player: learn their character.',
       },
-      (c, [id]) => characterInfo(c, id),
+      'learn',
     );
+  },
+  answers: {
+    learn: (ctx, [id]) => characterInfo(ctx, id),
   },
 };

@@ -23,6 +23,8 @@ Everyone sits together and talks as usual. The phones do the Storyteller's job:
   (a clashing claim, their info pointing at you, you nominating them…), and they say why.
 * **Storyteller log** 🕵️: everything that happens, secrets included (who is what, every choice, poison,
   protection, kills, bluffs). The host can open it any time as a cheat; everyone sees it when the game ends.
+  (The host's phone *is* the game server, so the host can always see everything: pick a host you trust,
+  or one who doesn't play.)
 
 ## Characters
 

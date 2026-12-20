@@ -8,6 +8,9 @@ import { GameError } from './errors.js';
 
 export { GameError };
 
+// "I'm the Chef", "im the chef", "I am the Chef!" …
+const CLAIM_RE = /\bI(?:'|’)?m the ([\p{L}' -]+?)(?:[.!,?]|$)|\bI am the ([\p{L}' -]+?)(?:[.!,?]|$)/iu;
+
 export class Game {
   /**
    * @param {object} o
@@ -65,12 +68,8 @@ export class Game {
     if (!d) throw new GameError(`Unknown character ${id}`);
     return d;
   }
-  /** The character whose ability a player actually uses (the believed one for drunk-style players). */
+  /** The character a player thinks they are, and whose ability they use (the believed one for drunk-style players). */
   actingCharacter(p) {
-    return p.believes ?? p.character;
-  }
-  /** The character the player sees on their phone. */
-  shownCharacter(p) {
     return p.believes ?? p.character;
   }
   teamOf(p) {
@@ -140,10 +139,14 @@ export class Game {
     const r = { ...base, ...over };
     if (over.character && !over.team) r.team = this.def(over.character).team;
     if (r.team !== base.team && !over.alignment) r.alignment = alignmentOfTeam(r.team);
-    if (viewer?.character === 'fortuneteller' && !this.isImpaired(viewer)
-      && this.data.fortuneTellerRedHerring?.[viewer.id] === p.id) {
-      const demon = this.script.find((id) => this.def(id).team === 'demon');
-      if (demon) return { ...r, character: demon, team: 'demon', alignment: 'evil' };
+    // The viewer's own ability may see someone differently (e.g. the Fortune Teller's red herring).
+    const seesAs = viewer && this.def(this.actingCharacter(viewer)).seesAs;
+    const seen = seesAs?.(makeContext(this, viewer), p, r);
+    if (seen) {
+      const s = { ...r, ...seen };
+      if (seen.character && !seen.team) s.team = this.def(seen.character).team;
+      if (s.team !== r.team && !seen.alignment) s.alignment = alignmentOfTeam(s.team);
+      return s;
     }
     return r;
   }
@@ -366,9 +369,13 @@ export class Game {
     n.answers[p.id] = choice;
     this.secret(`${this.who(p)} chooses ${this.describeChoice(prompt, choice)}${this.isImpaired(p) ? ' — but is drunk/poisoned' : ''}.`);
     const cur = n.current;
-    if (cur.resolve) {
-      // an extra question from ctx.ask
-      this.runSafely(p, () => cur.resolve(makeContext(this, p, { characterId: cur.characterId }), choice));
+    if (cur.followup) {
+      // an extra question from ctx.ask: a named handler in the character's `answers`, or a function
+      const fn = typeof cur.resolve === 'string' ? this.def(cur.characterId).answers?.[cur.resolve] : cur.resolve;
+      this.runSafely(p, () => {
+        if (!fn) throw new Error(`no answer handler "${cur.resolve}"`);
+        fn(makeContext(this, p, { characterId: cur.characterId }), choice);
+      });
     } else {
       n.cursor++;
       const ab = this.nightAbility(this.def(cur.characterId));
@@ -580,11 +587,16 @@ export class Game {
     return p.alive || p.ghostVote;
   }
 
+  /** Why this player may not vote right now (e.g. a Butler waiting for their Master), or null. */
+  voteBlockedBy(p) {
+    if (!this.canVote(p)) return 'You have no vote left.';
+    const hook = this.def(this.actingCharacter(p)).mayVote;
+    const r = hook?.(makeContext(this, p));
+    return r === undefined || r === true ? null : (typeof r === 'string' ? r : 'You may not vote now.');
+  }
+
   canSubmitVote(p) {
-    if (!this.canVote(p)) return false;
-    if (!p.alive || this.actingCharacter(p) !== 'butler' || this.isImpaired(p)) return true;
-    const masterId = p.data.butlerMaster;
-    return !!masterId && this.day?.vote?.votes[masterId] !== undefined;
+    return !this.voteBlockedBy(p);
   }
 
   vote(playerId, yes) {
@@ -592,8 +604,8 @@ export class Game {
     const v = this.day.vote;
     if (!v) throw new GameError('There is no vote right now.');
     const p = this.player(playerId);
-    if (!this.canVote(p)) throw new GameError('You have no vote left.');
-    if (!this.canSubmitVote(p)) throw new GameError('You may only vote after your Master votes.');
+    const blocked = this.voteBlockedBy(p);
+    if (blocked) throw new GameError(blocked);
     v.votes[p.id] = !!yes;
     if (this.players.filter((x) => this.canVote(x)).every((x) => v.votes[x.id] !== undefined)) this.closeVote();
   }
@@ -714,6 +726,18 @@ export class Game {
     if (this.chat.length > 300) this.chat.splice(0, this.chat.length - 300);
   }
 
+  /** Who claimed which character in the table talk ("I'm the Chef"): { playerId: characterId }, the last claim counts. */
+  claims() {
+    const out = {};
+    for (const m of this.chat ?? []) {
+      const c = m.text.match(CLAIM_RE);
+      const said = (c?.[1] ?? c?.[2])?.trim().toLowerCase();
+      const id = said && Object.keys(this.defs).find((k) => this.defs[k].name.toLowerCase() === said);
+      if (id) out[m.from] = id;
+    }
+    return out;
+  }
+
   // ---------- bluffs ----------
 
   setBluff(playerId, character, backup = true) {
@@ -729,11 +753,12 @@ export class Game {
 
   /** Plain data, so the host's phone can save the game and resume after a reload. */
   toJSON() {
-    const { defs, rng, ...rest } = this;
-    // Follow-up questions contain functions and cannot be saved.
-    // Extra questions (ctx.ask) contain functions and cannot be saved: drop them.
-    const night = rest.night && { ...rest.night, followups: [] };
-    if (night?.current?.resolve) { night.current = null; night.prompts = {}; night.lost = true; }
+    const { defs, rng, ...all } = this;
+    const rest = Object.fromEntries(Object.entries(all).filter(([, v]) => typeof v !== 'function'));
+    // Extra questions (ctx.ask) with a named handler can be saved; ones with a function cannot: drop those.
+    const saveable = (f) => typeof f.resolve !== 'function';
+    const night = rest.night && { ...rest.night, followups: rest.night.followups.filter(saveable) };
+    if (night?.current && !saveable(night.current)) { night.current = null; night.prompts = {}; night.lost = true; }
     return structuredClone({ ...rest, night });
   }
 
@@ -770,7 +795,7 @@ export class Game {
       you: {
         id: p.id,
         name: p.name,
-        character: this.charInfo(this.shownCharacter(p)),
+        character: this.charInfo(this.actingCharacter(p)),
         alignment: p.believes ? alignmentOfTeam(this.def(p.believes).team) : p.alignment,
         alive: p.alive,
         ghostVote: p.ghostVote,
@@ -803,7 +828,7 @@ export class Game {
           voted: Object.keys(d.vote.votes),
           yourVote: d.vote.votes[p.id] ?? null,
           canVote: this.canSubmitVote(p),
-          waitingForMasterVote: this.canVote(p) && !this.canSubmitVote(p),
+          blockedReason: this.voteBlockedBy(p), // why you can't vote now, or null
         },
         actions: this.dayActions(p),
       };

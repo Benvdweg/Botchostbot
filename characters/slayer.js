@@ -1,4 +1,3 @@
-// EXAMPLE character — replace or delete freely.
 export default {
   name: 'Slayer',
   team: 'townsfolk',

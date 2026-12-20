@@ -47,7 +47,8 @@ Rules:
 - **Player mistakes throw `GameError`** (from `engine/errors.js`) with a short message for the player.
   Anything else is a bug. Character code runs inside `runSafely`, so a broken character never stops the game.
 - **Game state must stay saveable:** `toJSON()` uses `structuredClone`. No functions, class instances or
-  `Map`s in the game state. Only `night.followups` (from `ctx.ask`) has functions and is dropped when saving.
+  `Map`s in the game state. Extra night questions use a *named* handler (`ctx.ask(prompt, 'name')` +
+  `answers`), so they survive a reload.
 - **Randomness goes through `game.rng`** (`ctx.random/pick/shuffle/chance`), so tests can fix the seed.
   `Math.random` only in the UI/room, `Date.now` only for real-time things (the day timer).
 - **Effects vs. information:**
@@ -100,6 +101,9 @@ Rules:
 - Every bug fix gets a test that failed before the fix, where possible.
 - Tests in `test/engine.test.js` and `test/bots.test.js` use `test/fixtures/characters`, so editing
   real characters never breaks them. Don't edit the fixtures.
+- Room behaviour (messages, permissions, bots taking over, timers, saving) is tested in `test/room.test.js`
+  with fake phones. New message types get a test there.
+- Character files are checked by one shared function (`engine/register.js`) in both the browser and Node.
 
 ## 8. Code style
 
@@ -119,7 +123,7 @@ Go through this after every big change, and fix or note what fails.
 **Architecture**
 - [ ] No character ids in `engine/`. Check with
       `for f in characters/*.js; do grep -Hn "'$(basename $f .js)'" engine/*.js; done`
-      (known hits: `'butler'`, `'fortuneteller'` — see §10; `'drunk'` is the status, that's fine).
+      (`'drunk'` is the status, that's fine; anything else is a problem).
 - [ ] No character file checks for another specific character.
 - [ ] No game rules in `app.js`; no DOM/network in `engine/`.
 
@@ -153,14 +157,8 @@ Things we know are not as they should be. Fix them when touching that code; add 
 
 | What | Where | Why it matters |
 |---|---|---|
-| The engine hard-codes the **Butler** (voting) and the **Fortune Teller** red herring. | `engine/game.js` (`canSubmitVote`, `registration`) | Breaks rule 1; should become a `canVote` hook and a `registration` hook with the viewer. |
-| Room, UI and network have **no tests**. | `public/room.js`, `app.js`, `net.js` | Only engine/bots/characters are tested; room bugs (leave, takeover, timer) were found by hand. |
-| The UI **redraws everything** with `innerHTML`. | `public/app.js` | Needs workarounds for focus, scroll, dropdowns and form inputs. |
-| `ctx.ask` questions are **lost when the host reloads** mid-question. | `engine/game.js` (`toJSON`) | Functions can't be saved; the night goes on without the answer. |
-| The "I'm the X" **claim parsing exists twice**. | `public/bots.js`, `engine/helpers.js` | Should be one shared function. |
-| **Loader duplication**: browser loader lacks the duplicate-id check. | `public/loader.js`, `tools/load-characters.js` | Could share the validation. |
-| **Poisoner and Venomist** are the same character. | `characters/` | Venomist is an old example; remove it or make it different. |
-| Leftover comments: `//frfr` (Librarian), "EXAMPLE character" on real characters. | `characters/` | Noise. |
+| The UI and the network code have **no automated tests**. | `public/app.js`, `net.js` | Need a browser to test; check by hand with `npm start` + `?local` in a few tabs. |
+| The UI **redraws everything** with `innerHTML`. | `public/app.js` | By design (simple). `keepUserState()` keeps typed text, the cursor and scroll; choices live in `ui`. Revisit if the UI grows a lot. |
 | Simplified rules (no human Storyteller): Pixie madness = chat claim, Fisherman advice, Doomsayer victim, Klutz not forced, Lunatic has no bluff panel. | `characters/` | Fine for now; revisit if players find them unfair. |
-| Mayor + Vortox on the same day: winner depends on seat order. | `engine/game.js` (`checkWin`) | No priority between win conditions. |
-| Room codes are 4 letters on a public PeerJS server. | `public/net.js` | Anyone who guesses a code can join an open lobby. |
+| Mayor + Vortox on the same day: winner depends on seat order. | `engine/game.js` (`checkWin`) | Needs a rules decision: which win condition goes first. |
+| Room codes are 4 letters on a public PeerJS server. | `public/net.js` | Accepted: easy to type. Anyone who guesses a code can join an open lobby. |
