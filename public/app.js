@@ -386,7 +386,9 @@ function aiPanel(ai) {
     ${mode === 'browser' ? `<select id="aiModel" title="Bigger models play better but need a stronger graphics card">${BROWSER_MODELS.map((m) => `<option value="${m.id}" ${ai.model === m.id ? 'selected' : ''}>${esc(m.label)}</option>`).join('')}</select>` : ''}
     ${mode === 'local' ? `<div class="row">
       <input id="aiUrl" class="grow" value="${esc(ai.url)}" title="Ollama: http://localhost:11434/v1 · LM Studio: http://localhost:1234/v1" aria-label="Model app address">
-      <input id="aiLocalModel" class="ai-model-name" value="${esc(ai.model)}" title="The model's name in the app, e.g. qwen2.5:7b" aria-label="Model name">
+      ${st?.models?.length
+        ? `<select id="aiLocalModel" class="ai-model-name" aria-label="Model">${[...new Set([ai.model, ...st.models])].map((m) => `<option value="${esc(m)}" ${m === ai.model ? 'selected' : ''} ${st.models.includes(m) ? '' : 'disabled'}>${esc(m)}</option>`).join('')}</select>`
+        : `<input id="aiLocalModel" class="ai-model-name" value="${esc(ai.model)}" title="The model's name in the app, e.g. qwen2.5:7b" aria-label="Model name">`}
     </div>` : ''}
     ${status}
   </div>`;

@@ -21,9 +21,12 @@ Everyone sits together and talks as usual. The phones do the Storyteller's job:
   By day they say their character and what they learnt in the chat (evil bots claim their bluff
   and make up false info for it), vote, and nominate — but only when they're angry about something
   (a clashing claim, their info pointing at you, you nominating them…), and they say why.
+  Name a bot in the chat and it answers: what it is, what it learnt, who it suspects, or it defends itself
+  when you accuse it (and holds a grudge).
 * **AI bots** (optional): in the lobby the host can let a free, open AI model play the bots instead.
   Each bot gets only its own seat's view of the game, talks in its own style, bluffs when evil, and
-  decides its night choices, nominations and votes. It runs on the host's computer; nothing goes online.
+  decides its night choices, nominations and votes. It answers what people say (name it, ask the table a
+  question, or accuse it) and keeps private notes on who it suspects. It runs on the host's computer; nothing goes online.
   * *In this browser*: pick a model (Qwen 2.5 3B is the default, about 2.5 GB). It downloads once, then the
     browser keeps it. Needs Chrome or Edge on a computer with a reasonable graphics card (WebGPU).
   * *From a local app*: run [Ollama](https://ollama.com) (`ollama pull qwen2.5:7b`) or LM Studio and enter

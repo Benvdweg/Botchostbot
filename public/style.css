@@ -520,7 +520,7 @@ body.night .panel .chronicle { border-left-color: var(--line); }
 
 /* Lobby: who plays the bots. */
 .ai-box { display: grid; gap: 8px; margin: 4px 0 12px; padding-top: 12px; border-top: 1px solid var(--line-faint); }
-.ai-model-name { width: 150px; }
+.ai-model-name { width: 170px; flex: none; }
 .ai-status { display: flex; align-items: center; gap: 8px; margin: 0; font-size: .95rem; }
 .ai-status.ok { color: var(--good); }
 .ai-status.warn { color: var(--evil); }

@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { Game } from '../engine/game.js';
 import { loadCharacters } from '../tools/load-characters.js';
 import { AiBots, parseReply } from '../public/aiBots.js';
+import { botStep } from '../public/bots.js';
 
 const characters = await loadCharacters(fileURLToPath(new URL('./fixtures/characters', import.meta.url)));
 
@@ -88,6 +89,45 @@ test("each bot only sees its own seat's secrets", async () => {
     }
   }
   assert.ok(log.length > 20, 'the model was asked many times');
+});
+
+/** Bot0 is a human; the rest are AI bots. Plays until day 1 has started and the bots have had their say. */
+async function dayWithHuman(log) {
+  const { g, ids, rnd } = newGame(6, 321);
+  const bots = ids.slice(1);
+  const ai = new AiBots(sensibleModel(log), rnd);
+  let now = Date.now();
+  const run = async (steps) => {
+    for (let i = 0; i < steps; i++) {
+      if (g.phase === 'night') botStep(g, ['b0'], rnd, now); // the human taps through the night
+      const v = g.day?.vote;
+      if (v && v.votes.b0 === undefined && g.canSubmitVote(g.player('b0'))) g.vote('b0', false); // and votes no
+      ai.step(g, bots, () => {}, (now += 60_000));
+      await new Promise((res) => setTimeout(res, 0));
+    }
+  };
+  while (g.phase !== 'day') await run(1);
+  await run(40);
+  return { g, run };
+}
+
+test('when you talk to a bot by name, that bot answers you', async () => {
+  const log = [];
+  const { g, run } = await dayWithHuman(log);
+  const named = g.players[3];
+  g.say('b0', `${named.name}, what did you learn last night?`);
+  const before = g.chat.length;
+  await run(10);
+  assert.ok(g.chat.slice(before).some((m) => m.from === named.id), `${named.name} answered`);
+  assert.ok(log.some((l) => l.question.includes(`Bot0 just said: "${named.name}, what did you learn last night?" (talking to you)`)), 'the model saw the question');
+});
+
+test('a question to the table gets an answer', async () => {
+  const { g, run } = await dayWithHuman([]);
+  g.say('b0', 'Who does everyone suspect?');
+  const before = g.chat.length;
+  await run(10);
+  assert.ok(g.chat.slice(before).some((m) => m.from !== 'b0'), 'a bot answered');
 });
 
 test('replies are read even with extra text around the JSON', () => {

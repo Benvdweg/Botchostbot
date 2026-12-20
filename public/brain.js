@@ -48,6 +48,12 @@ export class Brain {
       } else {
         const res = await fetch(`${this.config.url.replace(/\/$/, '')}/models`);
         if (!res.ok) throw new Error(`The model app answered ${res.status}.`);
+        const models = ((await res.json()).data ?? []).map((m) => m.id).filter(Boolean).sort();
+        if (!models.includes(this.config.model)) {
+          const text = models.length ? `"${this.config.model}" isn't installed in the app. Pick one of its models.` : `The app has no models yet. Install one, e.g. ollama pull ${LOCAL_DEFAULTS.model}`;
+          return this.setStatus({ state: 'error', text, models });
+        }
+        return this.setStatus({ state: 'ready', models });
       }
       this.setStatus({ state: 'ready' });
     } catch (e) {

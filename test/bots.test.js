@@ -104,3 +104,33 @@ test('a bot nomination that fails does not use up one of the day\'s two nominati
   assert.equal(g.data.bots.nominations[`day${g.dayNumber}`] ?? 0, 0);
   g.nominate = nominate;
 });
+
+test('simple bots answer when you talk to them', () => {
+  let seed = 777;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
+  const players = Array.from({ length: 6 }, (_, i) => ({ id: `b${i}`, name: `Bot${i}` }));
+  const g = new Game({ players, characters, rng: rnd });
+  g.start();
+  const bots = players.slice(1).map((p) => p.id); // Bot0 is a human
+  let t = 0;
+  const run = (n) => { for (let i = 0; i < n; i++) { if (g.phase === 'night') botStep(g, ['b0'], rnd, t); botStep(g, bots, rnd, (t += 60000)); } };
+  while (g.phase !== 'day') run(1);
+  run(10);
+  if (g.day.vote) g.closeVote();
+
+  const asked = g.player('b2');
+  g.say('b0', 'Bot2, what character are you?');
+  let before = g.chat.length;
+  run(2);
+  const answer = g.chat.slice(before).find((m) => m.from === 'b2');
+  assert.ok(answer, 'Bot2 answered');
+  const shown = asked.alignment === 'evil' ? g.def(g.bluffs.b2.character).name : g.def(g.actingCharacter(asked)).name;
+  assert.match(answer.text, new RegExp(`I'm the ${shown}`));
+
+  g.say('b0', 'Bot3 is the demon, I am sure of it');
+  before = g.chat.length;
+  run(2);
+  const defence = g.chat.slice(before).find((m) => m.from === 'b3');
+  assert.ok(defence, 'Bot3 defended itself');
+  assert.match(defence.text, /I'm not evil/);
+});

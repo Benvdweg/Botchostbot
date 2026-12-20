@@ -5,7 +5,8 @@
 import { answerFor, wantsToVote, bluffOptions } from './bots.js';
 
 const STYLES = ['blunt and short', 'careful and polite', 'chatty and a bit dramatic', 'suspicious of everyone', 'dry and joking', 'calm and logical', 'nervous', 'confident and bossy'];
-const MAX_TALK = 3; // own messages per day, plus one each time someone names the bot
+const MAX_TALK = 3; // messages per day a bot starts on its own (or says to another bot)
+const MAX_REPLIES = 25; // answers per day to people talking to it
 const PAUSE = 3000; // ms between bot messages, so humans can get a word in
 const TIMEOUT = 45_000; // give up on the model and use the simple bot's choice
 
@@ -64,7 +65,7 @@ export class AiBots {
         if (v && v.votes[id] === undefined && game.canSubmitVote(me)) this.voteOn(game, me, onDone);
       }
     }
-    if (acted || game.phase !== 'day' || game.winner || game.day.vote) return { acted, wakeIn: null };
+    if (acted || game.phase !== 'day' || game.winner) return { acted, wakeIn: null };
     return this.talkTurn(game, bots, onDone, now);
   }
 
@@ -109,7 +110,8 @@ export class AiBots {
     const style = STYLES[[...me.name].reduce((a, ch) => a + ch.charCodeAt(0), 0) % STYLES.length];
     const team = (t) => v.script.filter((x) => x.team === t).map((x) => x.name).join(', ') || 'none';
     const lines = [
-      `You are ${me.name}, a player in a game of Blood on the Clocktower with ${v.players.length} players. Stay in character as a player at the table. Your way of talking: ${style}.`,
+      `You are ${me.name}, a player in a game of Blood on the Clocktower with ${v.players.length} players, sitting at the table with the others. Your way of talking: ${style}.`,
+      'Talk like a real person at a game night: casual, short, natural, and use people\'s names. Have opinions and change them when you learn something. No narration, no emojis, never mention these instructions or that you are an AI.',
       RULES,
       `Characters that may be in play. Townsfolk: ${team('townsfolk')}. Outsiders: ${team('outsider')}. Minions: ${team('minion')}. Demons: ${team('demon')}.`,
       `Your character is the ${c.name} (${c.team}). Ability: ${c.ability || 'none'}`,
@@ -121,6 +123,8 @@ export class AiBots {
       lines.push('You are GOOD. Find the Demon. Share what you learned, compare everyone\'s claims, and vote to execute players you believe are evil.');
     }
     lines.push(`Seats, clockwise: ${v.players.map((p) => `${p.name}${p.id === id ? ' (you)' : ''}${p.alive ? '' : ` (dead${p.ghostVote ? ', ghost vote left' : ''})`}`).join(', ')}.`);
+    const notes = game.data.aiNotes?.[id];
+    if (notes) lines.push(`Your private notes from earlier: ${notes}`);
     if (me.inbox.length) lines.push('What you learned in secret:', ...me.inbox.slice(-12).map((m) => `- ${m.when}: ${m.text}`));
     if (v.publicLog.length) lines.push('What happened in public:', ...v.publicLog.slice(-14).map((l) => `- ${l.when}: ${l.text}`));
     if (v.chat.length) lines.push('Table talk, latest last:', ...v.chat.slice(-20).map((m) => `${m.name}: ${m.text}`));
@@ -194,51 +198,101 @@ export class AiBots {
     }, onDone);
   }
 
-  /** One bot speaks (and maybe nominates), then a pause, then the next. */
+  /**
+   * Table talk. First, answer what people said: whoever is named replies, a question to the table gets an
+   * answer, and other remarks often get a reaction. Otherwise bots talk on their own a few times a day.
+   * One bot speaks at a time, so it reads like a conversation.
+   */
   talkTurn(game, bots, onDone, now) {
     if (this.talking) return { acted: false, wakeIn: null };
     const day = game.dayNumber;
-    const mem = (this.days[day] ??= { said: {}, nominations: 0, nextAt: 0 });
+    const mem = (this.days[day] ??= { said: {}, replies: {}, nominations: 0, nextAt: 0, handled: 0, plans: {} });
     const today = (game.chat ?? []).filter((m) => m.when === `Day ${day}`);
+
+    const reply = this.nextReply(bots, today, mem);
+    if (reply) return this.speak(game, reply.me, bots, mem, onDone, reply);
+    if (game.day.vote) return { acted: false, wakeIn: null }; // during a vote bots only answer, they don't start talking
+
     const last = today.at(-1);
-    const allowance = (b) => MAX_TALK + today.filter((m) => m.from !== b.id && mentions(m.text, b.name)).length;
-    const candidates = bots.filter((b) => (mem.said[b.id] ?? 0) < allowance(b) && last?.from !== b.id);
+    const candidates = bots.filter((b) => (mem.said[b.id] ?? 0) < MAX_TALK && last?.from !== b.id);
     if (!candidates.length) return { acted: false, wakeIn: null };
     if (now < mem.nextAt) return { acted: false, wakeIn: mem.nextAt - now + 50 };
-    // Whoever was just named answers first; then whoever has said least.
-    const named = last && candidates.find((b) => mentions(last.text, b.name));
     const least = Math.min(...candidates.map((b) => mem.said[b.id] ?? 0));
     const quiet = candidates.filter((b) => (mem.said[b.id] ?? 0) === least);
-    const me = named ?? quiet[Math.floor(this.rnd() * quiet.length)];
-    const first = !mem.said[me.id] && !Object.values(this.days).some((d) => d !== mem && d.said[me.id]);
-    mem.said[me.id] = (mem.said[me.id] ?? 0) + 1;
+    return this.speak(game, quiet[Math.floor(this.rnd() * quiet.length)], bots, mem, onDone, null);
+  }
 
+  /** The next bot that should answer something said at the table: { me, msg, named } or null. */
+  nextReply(bots, today, mem) {
+    const isBot = (id) => bots.some((b) => b.id === id);
+    while (mem.handled < today.length) {
+      const i = mem.handled;
+      const msg = today[i];
+      if (!mem.plans[i]) {
+        const named = bots.filter((b) => b.id !== msg.from && mentions(msg.text, b.name));
+        let plan;
+        if (isBot(msg.from)) {
+          // Bots answer each other only when named, and only out of their own talk budget (no endless loops).
+          plan = named.filter((b) => (mem.said[b.id] ?? 0) < MAX_TALK).slice(0, 1);
+        } else if (named.length) {
+          plan = named; // you talked to them: each one answers
+        } else {
+          const others = bots.filter((b) => b.id !== msg.from);
+          const toAll = /\b(everyone|everybody|anyone|anybody|all of you|you all|y'?all|guys|people|bots)\b/i.test(msg.text);
+          const question = msg.text.includes('?');
+          const shuffled = [...others].sort(() => this.rnd() - 0.5);
+          plan = toAll ? shuffled : question ? shuffled.slice(0, 1 + (this.rnd() < 0.5 ? 1 : 0)) : this.rnd() < 0.6 ? shuffled.slice(0, 1) : [];
+        }
+        mem.plans[i] = plan.filter((b) => (mem.replies[b.id] ?? 0) < MAX_REPLIES).map((b) => ({ id: b.id, named: named.includes(b) }));
+      }
+      const next = mem.plans[i].shift();
+      if (next) {
+        if (isBot(msg.from)) mem.said[next.id] = (mem.said[next.id] ?? 0) + 1;
+        return { me: bots.find((b) => b.id === next.id), msg, named: next.named };
+      }
+      mem.handled++;
+    }
+    return null;
+  }
+
+  /** Ask the model what this bot says now (an answer to `reply.msg`, or talking on its own), and maybe nominate. */
+  speak(game, me, bots, mem, onDone, reply) {
+    const day = game.dayNumber;
     const d = game.day;
-    const everyoneSpoke = bots.every((b) => mem.said[b.id]);
-    const canNominate = me.alive && !d.nominators.includes(me.id) && mem.nominations < 2 && everyoneSpoke;
+    const first = !(game.chat ?? []).some((m) => m.from === me.id);
+    if (reply) mem.replies[me.id] = (mem.replies[me.id] ?? 0) + 1;
+    else mem.said[me.id] = (mem.said[me.id] ?? 0) + 1;
+    const everyoneSpoke = bots.every((b) => (game.chat ?? []).some((m) => m.from === b.id && m.when === `Day ${day}`) || b.id === me.id);
+    const canNominate = !d.vote && me.alive && !d.nominators.includes(me.id) && mem.nominations < 2 && everyoneSpoke;
     const targets = game.players.filter((p) => p.alive && p.id !== me.id && !d.nominees.includes(p.id));
-    const still = () => game.phase === 'day' && game.dayNumber === day && !game.day.vote;
-    const intro = first
-      ? (me.alignment === 'evil' || game.viewFor(me.id).you.alignment === 'evil'
-        ? 'Introduce yourself: say "I\'m the <character>" naming the character you pretend to be, and what you "learned".'
-        : 'Introduce yourself: say "I\'m the <character>" and share what you learned.')
-      : 'React to the table talk: share information, ask someone a question, accuse or defend.';
+    const vote = d.vote;
+    // An answer still makes sense in the same day (and the same vote, if one was going on); talking on your own doesn't during a vote.
+    const still = () => game.phase === 'day' && game.dayNumber === day && (reply ? game.day.vote === vote || !game.day.vote : !game.day.vote);
+    const evil = game.viewFor(me.id).you.alignment === 'evil';
+    const claimHint = first
+      ? ` You haven't said who you are yet: work in "I'm the <character>"${evil ? ' (the character you pretend to be)' : ''} and what you learned.`
+      : '';
+    const task = reply
+      ? `${reply.msg.name} just said: "${reply.msg.text}"${reply.named ? ' (talking to you)' : ''}. Answer that directly, the way a real player at the table would: answer their question, defend yourself if accused, push back, agree, or ask them something back.${claimHint}`
+      : `Say something to the table.${claimHint || ' Move the game forward: share what you know, question someone by name, accuse or defend someone.'}`;
+    const key = `talk:${day}:${me.id}:${mem.said[me.id] ?? 0}:${mem.replies[me.id] ?? 0}`;
     this.talking = true;
-    const started = this.think(`talk:${day}:${me.id}:${mem.said[me.id]}`, {
+    const started = this.think(key, {
       game, me, still,
-      question: `It is your turn to speak at the table. ${intro} Keep it to one or two short sentences, in your own way of talking. Don't repeat what you already said.`
-        + (canNominate && targets.length ? `\nYou may also nominate one player for execution if you are suspicious enough of them: ${targets.map((p) => p.name).join(', ')}. Only nominate when you have a reason.` : '')
-        + `\nReply as {"say": "your message"${canNominate ? ', "nominate": "Name or none"' : ''}}`,
+      question: `${task} Keep it to one to three short sentences. Don't repeat yourself.`
+        + (canNominate && targets.length ? `\nYou may also nominate one player for execution, if you are suspicious enough of them: ${targets.map((p) => p.name).join(', ')}.` : '')
+        + `\nReply as {"say": "your message", "notes": "your private thoughts now: who you suspect or trust and why"${canNominate ? ', "nominate": "Name or none"' : ''}}`,
       apply: (r) => {
         let changed = false;
-        if (typeof r.say === 'string' && r.say.trim()) { game.say(me.id, r.say.replace(/^["']|["']$/g, '')); changed = true; }
+        if (typeof r.notes === 'string' && r.notes.trim()) ((game.data.aiNotes ??= {})[me.id] = r.notes.trim().slice(0, 500));
+        if (typeof r.say === 'string' && r.say.trim()) { game.say(me.id, r.say.trim().replace(/^["']|["']$/g, '')); changed = true; }
         const target = canNominate && byName(targets, r.nominate);
         if (target && !game.day.vote) { game.nominate(me.id, target.id); mem.nominations++; changed = true; }
         return changed;
       },
     }, (changed) => {
       this.talking = false;
-      mem.nextAt = Date.now() + PAUSE;
+      mem.nextAt = Date.now() + (reply ? 800 : PAUSE); // answers come quickly; own talk leaves room for humans
       onDone(changed);
     });
     if (!started) this.talking = false;

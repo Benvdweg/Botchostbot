@@ -119,6 +119,11 @@ function anger(game, me) {
       if (accused) add(speaker.id, 2, `they keep talking about ${accused.name}`);
     }
   }
+  // You called me evil: either you're wrong or you're evil yourself.
+  const accuse = /\b(evil|demon|minion|imp|lying|liar|lie|sus|suspicious)\b/i;
+  for (const m of game.chat ?? []) {
+    if (m.from !== me.id && m.text.includes(me.name) && accuse.test(m.text) && !/\bnot (evil|the demon|lying)\b/i.test(m.text)) add(m.from, 1.5, 'they accused me');
+  }
   // Grudges: you nominated me.
   for (const [id, n] of Object.entries(game.data.bots?.grudges?.[me.id] ?? {})) add(id, 1.5 * n, 'they nominated me');
   // Silence is suspicious after the first day.
@@ -165,6 +170,27 @@ function talk(game, me, firstTime, rnd) {
   const learnt = info.length ? `${game.dayNumber === 1 ? 'I learnt' : 'Last night I learnt'}: ${info.join(' ')}` : '';
   if (firstTime) return `I'm the ${name}.${learnt ? ` ${learnt}` : ''}`;
   return learnt || null;
+}
+
+/** Does the text name this player? (whole word, any case) */
+const named = (text, name) => new RegExp(`\\b${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(text);
+
+/** The simple bot's answer when someone talks to it: claim, info, suspicion or a defence. */
+export function replyTo(game, me, msg, rnd) {
+  const t = msg.text.toLowerCase();
+  const claim = talk(game, me, true, rnd); // "I'm the X. I learnt: …" (evil bots: their bluff)
+  const top = Object.entries(anger(game, me)).filter(([id]) => game.player(id).alive).sort((a, b) => b[1].score - a[1].score)[0];
+  const suspect = top && top[1].score >= 2 ? `${game.player(top[0]).name}. ${top[1].reasons[0][0].toUpperCase()}${top[1].reasons[0].slice(1)}.` : null;
+  if (/\b(who|what) are you\b|\bclaim|\bcharacter\b|\brole\b|\bwhat do you do\b/.test(t)) return claim ?? "I'd rather not say yet.";
+  if (/\b(learn|learnt|learned|info|information|see|saw|find out|found out)\b/.test(t)) return talk(game, me, false, rnd) ?? claim ?? 'Nothing useful, sorry.';
+  if (/\b(suspect|suspicious|trust|think|evil|demon|minion|vote|nominate)\b/.test(t) && /\b(who|what|which|thoughts?)\b/.test(t)) {
+    return suspect ? `I don't trust ${suspect}` : "Nobody stands out to me yet. Who has a clashing claim?";
+  }
+  if (/\b(evil|demon|minion|imp|lying|liar|lie|sus)\b/.test(t)) {
+    return `${msg.name}, I'm not evil.${claim ? ` ${claim}` : ''}${suspect ? ` If anyone's lying, it's ${suspect.split('.')[0]}.` : ''}`;
+  }
+  if (t.includes('?')) return claim ?? `Good question, ${msg.name}. What do you think?`;
+  return null; // nothing to add
 }
 
 /** The angriest bot that may still nominate, and its target — or null if nobody is angry enough. */
@@ -233,7 +259,18 @@ export function botStep(game, botIds, rnd = Math.random, now = Date.now()) {
   if (acted || game.phase !== 'day' || game.winner) return { acted, wakeIn: null };
 
   const d = game.day;
-  if (d.vote) return { acted: false, wakeIn: null };
+  // Answer people first, also during a vote: when someone (not a bot) names a bot, that bot replies.
+  const fresh = (game.chat ?? []).filter((m) => m.when === `Day ${game.dayNumber}`).slice(mem.heard?.[game.dayNumber] ?? 0);
+  for (const msg of fresh) {
+    (mem.heard ??= {})[game.dayNumber] = (mem.heard[game.dayNumber] ?? 0) + 1;
+    if (botIds.includes(msg.from)) continue;
+    const toAll = /\b(everyone|everybody|anyone|anybody|all of you|you all|y'?all|guys)\b/i.test(msg.text);
+    const replies = bots.filter((b) => b.id !== msg.from && (named(msg.text, b.name) || toAll)).map((b) => [b, replyTo(game, b, msg, rnd)]).filter(([, text]) => text);
+    for (const [b, text] of replies) game.say(b.id, text);
+    if (replies.length) return { acted: true, wakeIn: null };
+  }
+
+  if (d.vote) return { acted: false, wakeIn: null }; // during a vote bots only answer, they don't start talking
 
   // Talk: one bot at a time, so it reads like a conversation.
   const key = `day${game.dayNumber}`;
