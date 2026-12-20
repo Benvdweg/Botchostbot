@@ -21,7 +21,7 @@ export function pairInfo(ctx, { team = null, sayNoneInPlay = true } = {}) {
     ctx.tell(b ? `One of ${a.name} and ${b.name} is the ${ctx.characterName(characterId)}.` : `${a.name} is the ${ctx.characterName(characterId)}.`);
   };
 
-  if (!ctx.impaired) {
+  if (!ctx.falseInfo) {
     // Work out each registration once (some characters register randomly).
     const fits = others.map((p) => ({ p, r: ctx.registration(p) })).filter(({ r }) => !team || r.team === team);
     if (!fits.length) {
@@ -49,7 +49,7 @@ export function pairInfo(ctx, { team = null, sayNoneInPlay = true } = {}) {
  */
 export function numberInfo(ctx, trueValue, { min = 0, max = 2, format = (n) => `${n}` } = {}) {
   let value = trueValue;
-  if (ctx.impaired) {
+  if (ctx.falseInfo) {
     const options = [];
     for (let i = min; i <= max; i++) if (i !== trueValue) options.push(i);
     value = options.length ? ctx.pick(options) : trueValue;
@@ -61,7 +61,7 @@ export function numberInfo(ctx, trueValue, { min = 0, max = 2, format = (n) => `
 /** Yes/no info. Impaired: the opposite (or random with opposite = false). */
 export function yesNoInfo(ctx, truth, { yes = 'Yes.', no = 'No.', opposite = true } = {}) {
   let value = truth;
-  if (ctx.impaired) value = opposite ? !truth : ctx.chance(0.5);
+  if (ctx.falseInfo) value = opposite ? !truth : ctx.chance(0.5);
   ctx.tell(value ? yes : no);
   return value;
 }
@@ -80,7 +80,24 @@ export function falseCharacterFor(ctx, player, { team = null } = {}) {
 /** Learn a player's character (e.g. when they die). Impaired: shows their bluff, or a random character. */
 export function characterInfo(ctx, player, { template = (name, ch) => `${name} is the ${ch}.` } = {}) {
   player = ctx.player(player);
-  const id = ctx.impaired ? falseCharacterFor(ctx, player) : ctx.registration(player).character;
+  const id = ctx.falseInfo ? falseCharacterFor(ctx, player) : ctx.registration(player).character;
   ctx.tell(template(player.name, ctx.characterName(id)));
   return id;
+}
+
+// "I'm the Chef", "im the chef", "I am the Chef!" …
+const claimRe = /\bI(?:'|’)?m the ([\p{L}' -]+?)(?:[.!,?]|$)|\bI am the ([\p{L}' -]+?)(?:[.!,?]|$)/iu;
+
+/** The character a player last claimed in the table talk (e.g. "I'm the Chef"), or null. */
+export function claimedCharacter(ctx, player) {
+  const p = ctx.player(player);
+  let claimed = null;
+  for (const m of ctx.game.chat ?? []) {
+    if (m.from !== p.id) continue;
+    const c = m.text.match(claimRe);
+    const said = (c?.[1] ?? c?.[2])?.trim().toLowerCase();
+    const id = said && Object.keys(ctx.game.defs).find((k) => ctx.game.defs[k].name.toLowerCase() === said);
+    if (id) claimed = id;
+  }
+  return claimed;
 }

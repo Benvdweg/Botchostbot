@@ -1,6 +1,6 @@
 // Loads all characters and scripts in the browser (the host's phone).
 // The list of character files is made automatically by tools/build.js.
-const TEAMS = ['townsfolk', 'outsider', 'minion', 'demon'];
+const TEAMS = ['townsfolk', 'outsider', 'minion', 'demon', 'fabled'];
 
 export async function loadAll() {
   const files = await (await fetch('characters/manifest.json', { cache: 'no-cache' })).json();

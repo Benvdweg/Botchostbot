@@ -14,6 +14,10 @@ export function makeContext(game, me, { characterId = null, fake = false } = {})
     impaired,
     /** True if an evil (or anyone) is only pretending to use this day ability. */
     fake,
+    /** True if this ability's information must be false: impaired, or made false by another ability (e.g. the Vortox). */
+    get falseInfo() { return impaired || game.forcedFalseInfo(me); },
+    /** Did anyone die during the day (at night: the day before)? */
+    get someoneDiedToday() { return !!game.data.someoneDiedToday; },
     get phase() { return game.phase; },
     get nightNumber() { return game.nightNumber; },
     get dayNumber() { return game.dayNumber; },

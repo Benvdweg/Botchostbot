@@ -29,7 +29,8 @@ Everyone sits together and talks as usual. The phones do the Storyteller's job:
 Characters are small files in [`characters/`](characters/). The ones included are **examples** —
 make your own! See the guide: **[docs/CHARACTERS.md](docs/CHARACTERS.md)**.
 
-Scripts (which characters are in a game) live in [`scripts/`](scripts/).
+Scripts (which characters are in a game) live in [`scripts/`](scripts/): Trouble Brewing, and the
+Teensyville scripts (5–6 players) Lleech of Distrust, Race to the Bottom and Frankenstein's Mayor.
 
 ## How it works
 

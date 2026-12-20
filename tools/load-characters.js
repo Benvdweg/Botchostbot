@@ -4,7 +4,7 @@ import { readdir } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import path from 'node:path';
 
-const TEAMS = ['townsfolk', 'outsider', 'minion', 'demon'];
+const TEAMS = ['townsfolk', 'outsider', 'minion', 'demon', 'fabled'];
 const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'characters');
 
 export async function loadCharacters(folder = dir) {

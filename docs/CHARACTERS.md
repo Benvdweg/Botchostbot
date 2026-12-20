@@ -4,8 +4,9 @@ Every character is **one small file** in the `characters/` folder.
 Add a file and it shows up in the app; delete a file and it's gone.
 You never have to touch the engine.
 
-The included characters contain the complete Trouble Brewing set, plus a few extra examples
-(Lookout, Outcast, Venomist, Villager). The `trouble-brewing` script is available in the lobby.
+The included characters contain the complete Trouble Brewing set, the characters of three
+Teensyville scripts (Lleech of Distrust, Race to the Bottom, Frankenstein's Mayor), two Fabled
+(Sentinel, Doomsayer), plus a few extra examples (Lookout, Outcast, Venomist, Villager).
 
 ---
 
@@ -32,18 +33,21 @@ Then add the id to a script in `scripts/` (or tick it in the lobby).
 | Field | What it does |
 |---|---|
 | `name` | Name shown in the app. |
-| `team` | `townsfolk`, `outsider`, `minion` or `demon`. Good = townsfolk/outsider, evil = minion/demon. |
+| `team` | `townsfolk`, `outsider`, `minion`, `demon` or `fabled`. Good = townsfolk/outsider, evil = minion/demon. A Fabled is never dealt: it's a rule for the whole game, and everyone may use its `day` ability. |
 | `ability` | Text on the player's phone. |
 | `unique` | Set `false` if several players may have this character. |
 | `firstNight` | What happens on night 1. See [Night abilities](#3-night-abilities). |
 | `otherNights` | What happens on nights 2, 3, … |
 | `day` | A day ability, e.g. a public "shoot". See [Day abilities](#4-day-abilities). |
 | `onSetup(ctx)` | Runs once when characters are dealt. |
-| `modifyCounts(counts)` | Change how many of each team are in play (e.g. more Outsiders). |
+| `modifyCounts(counts, { playerCount, roll })` | Change how many of each team are in play (e.g. more Outsiders). `roll('key')` is a random number that stays the same while counts are worked out. |
+| `neighboursDemon: true` | This character is seated next to the Demon (Marionette). |
 | `registration(ctx)` | How this player *appears* to other abilities. |
 | `onDeath(ctx, { cause })` | Runs when this player dies. |
 | `onOtherDeath(ctx, { player, cause, by })` | Runs for everyone else when a player dies (before the dying player's `onDeath`), e.g. a Minion who takes over when the Demon dies. |
-| `preventDeath(ctx, { cause })` | Return `true` to survive a death. |
+| `preventDeath(ctx, { cause })` | Return `true` to survive a death, or `'fake'` to look dead but live on (Zombuul). |
+| `afterBelievedAbility(ctx, { characterId, prompt, choice })` | For characters who *think* they're something else (Lunatic): runs after they used the believed ability. |
+| `forcesFalseInfo(ctx, player)` | Return `true` to make that player's information false (Vortox). Info abilities should check `ctx.falseInfo`. |
 | `onNominated(ctx, { nominator })` | Runs when this player is nominated. Return `false` to cancel the vote. |
 | `onExecuted(ctx)` | Runs when executed. Return `false` to handle it yourself (e.g. don't die). |
 | `checkWin(ctx)` | Return `{ winner: 'good' \| 'evil', reason }` to end the game. |
@@ -74,6 +78,7 @@ export default {
 * `prompt` can also be a function `(ctx) => prompt | null`, e.g. to only ask once.
 * `condition(ctx)` (optional): return `false` to skip this player tonight.
 * `whileDead: true` lets dead players use it.
+* Prompts of type `choosePlayers` may have `exclude: [ids]` (e.g. "different to last night").
 * Abilities run **one at a time in `order`**. Only the player whose turn it is gets asked; a player who died earlier that night is skipped. When all are done, everyone sees their results together.
 
 ### Suggested order
@@ -95,6 +100,7 @@ export default {
 | `{ type: 'yesNo', text }` | `true` / `false` |
 | `{ type: 'chooseOption', options: ['A', 'B'], text }` | one of the strings |
 | `{ type: 'confirm', text }` | `true` |
+| `{ type: 'guessCharacters', max, text }` | `[[playerId, characterId], …]` (Juggler) |
 
 ---
 
@@ -114,6 +120,8 @@ day: {
   },
 },
 ```
+
+`condition(ctx)` (optional) hides the ability when it returns `false` (e.g. only on day 1, only when dead).
 
 `bluffable: true` matters: otherwise a bluffer could never fake a public ability.
 When someone bluffs, `ctx.fake` and `ctx.impaired` are `true`, so effects do nothing automatically.
@@ -155,7 +163,9 @@ When someone bluffs, `ctx.fake` and `ctx.impaired` are `true`, so effects do not
 | `ctx.poison(p)` | poisoned tonight + tomorrow; ends if this player dies |
 | `ctx.makeDrunk(p, { expires })` | drunk until next dusk (or `'never'`) |
 | `ctx.protect(p)` | safe from the Demon until dawn |
-| `ctx.addStatus(p, kind, { expires, endsOnSourceDeath })` | any custom status. `expires`: `'dawn'`, `'dusk'`, `'never'` |
+| `ctx.addStatus(p, kind, { expires, endsOnSourceDeath })` | any custom status. `expires`: `'dawn'`, `'dusk'`, `'never'`, or a night number (removed when that night starts) |
+| status `'asleep'` | the player's night ability is skipped (Exorcist) |
+| status `'safe-from-execution'` | the player survives being executed (Devil's Advocate) |
 | `ctx.hasStatus(p, kind)`, `ctx.removeStatus(p, kind)` | |
 | `ctx.isImpaired(p)` | is that player drunk/poisoned? |
 | `ctx.changeCharacter(p, id)` | e.g. a Minion becomes the Demon |
@@ -176,7 +186,9 @@ When someone bluffs, `ctx.fake` and `ctx.impaired` are `true`, so effects do not
 
 | | |
 |---|---|
-| `ctx.impaired` | `true` if this ability is drunk/poisoned/drunk-style/bluffed. Give false info! |
+| `ctx.impaired` | `true` if this ability is drunk/poisoned/drunk-style/bluffed: effects do nothing. |
+| `ctx.falseInfo` | `true` if this ability's information must be false (impaired, or the Vortox). The helpers use it. |
+| `ctx.someoneDiedToday` | did anyone die during the day (at night: the day before)? |
 | `ctx.bluffOf(p)` | the character an evil player claims (if they ticked "back me up"), else `null` |
 | `ctx.bluffs()` | all backed-up bluffs `[{ player, character }]` |
 | `ctx.demonBluffs()` | the good characters the Demon was told are not in play |
@@ -205,6 +217,7 @@ import { pairInfo, numberInfo, yesNoInfo, characterInfo, falseCharacterFor } fro
 | `yesNoInfo(ctx, truth, { yes, no })` | yes/no; impaired → the opposite |
 | `characterInfo(ctx, player)` | "A is the X"; impaired → their bluff or a random character |
 | `falseCharacterFor(ctx, player, { team })` | the lie to show for a player (their bluff if possible) |
+| `claimedCharacter(ctx, player)` | the character they last claimed in the table talk ("I'm the Chef"), or `null` |
 
 ---
 

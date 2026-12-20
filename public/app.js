@@ -15,6 +15,7 @@ let reconnectTimer = null;
 let dayDeadline = null; // local Date.now() when the day's time runs out, or null
 const ui = {
   selected: [], // players chosen in the current prompt
+  guesses: [], // guessCharacters prompt: [playerId, characterId] rows
   mode: null, // null | 'nominate' | { ability: characterId }
   tab: 'town',
   showCharacter: false,
@@ -149,7 +150,7 @@ function statusBar() {
 
 const player = (id) => view.players?.find((p) => p.id === id) ?? view.lobby?.find((p) => p.id === id);
 const pname = (id) => esc(player(id)?.name ?? '?');
-const teamLabel = { townsfolk: 'Townsfolk', outsider: 'Outsider', minion: 'Minion', demon: 'Demon' };
+const teamLabel = { townsfolk: 'Townsfolk', outsider: 'Outsider', minion: 'Minion', demon: 'Demon', fabled: 'Fabled' };
 
 function characterCard(c, alignment) {
   if (!c) return '';
@@ -207,14 +208,29 @@ function promptUI(prompt, submitAction) {
     const opts = prompt.options ?? view.script.map((c) => c.id);
     const label = (o) => (prompt.type === 'chooseCharacter' ? view.script.find((c) => c.id === o)?.name ?? o : o);
     body = `<div class="stack">${opts.map((o) => `<button class="block" data-action="${submitAction}" data-value='${esc(JSON.stringify(o))}'>${esc(label(o))}</button>`).join('')}</div>`;
+  } else if (prompt.type === 'guessCharacters') {
+    // Rows of "player = character"; kept in ui.guesses so redraws don't lose them.
+    const max = prompt.max ?? 5;
+    const rows = Array.from({ length: max }, (_, i) => {
+      const [pid, ch] = ui.guesses[i] ?? [];
+      return `<div class="row" style="margin-bottom:6px">
+        <select data-guess="${i}" data-part="0"><option value="">— player —</option>${view.players.map((p) => `<option value="${p.id}" ${pid === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>
+        <select data-guess="${i}" data-part="1"><option value="">— character —</option>${view.script.map((c) => `<option value="${c.id}" ${ch === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
+      </div>`;
+    }).join('');
+    body = `${rows}<button class="primary block" data-action="${submitAction}" ${guessList().length ? '' : 'disabled'}>Confirm</button>`;
   } else if (prompt.type === 'confirm') {
     body = `<button class="primary block" data-action="${submitAction}" data-value="true">OK</button>`;
   }
   return `<p class="big">${esc(prompt.text ?? 'Choose')}</p>${body}`;
 }
 
+/** The complete "player = character" rows of a guessCharacters prompt. */
+const guessList = () => ui.guesses.filter((g) => g?.[0] && g?.[1]);
+
 function promptValue(prompt, el) {
   if (prompt?.type === 'choosePlayers') return ui.selected;
+  if (prompt?.type === 'guessCharacters') return guessList();
   const v = el.dataset.value;
   return v === undefined ? null : JSON.parse(v);
 }
@@ -265,7 +281,7 @@ function lobbyScreen() {
   const scriptHtml = v.isHost ? `<div class="panel">
       <h2>Characters in this game</h2>
       <select id="scriptSel">${v.scripts.map((s) => `<option value="${esc(s.id)}" ${ui.scriptId === s.id ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}<option value="__all" ${ui.scriptId === '__all' ? 'selected' : ''}>All characters</option></select>
-      ${['townsfolk', 'outsider', 'minion', 'demon'].map((t) => `<h3 class="team-${t}">${teamLabel[t]}</h3>${byTeam(t).map((c) => `<label class="row list-item"><input type="checkbox" data-char="${c.id}" ${ui.script.has(c.id) ? 'checked' : ''}><span class="grow"><b>${esc(c.name)}</b><br><span class="small muted">${esc(c.ability)}</span></span></label>`).join('') || '<p class="muted small">None yet.</p>'}`).join('')}
+      ${['townsfolk', 'outsider', 'minion', 'demon', 'fabled'].map((t) => `<h3 class="team-${t}">${teamLabel[t]}</h3>${byTeam(t).map((c) => `<label class="row list-item"><input type="checkbox" data-char="${c.id}" ${ui.script.has(c.id) ? 'checked' : ''}><span class="grow"><b>${esc(c.name)}</b><br><span class="small muted">${esc(c.ability)}</span></span></label>`).join('') || '<p class="muted small">None yet.</p>'}`).join('')}
     </div>
     <div class="panel row">
       <label for="dayMinutes" class="grow">⏱️ Time per day</label>
@@ -363,8 +379,8 @@ function meTab() {
 }
 
 function charactersTab() {
-  return ['townsfolk', 'outsider', 'minion', 'demon'].map((t) => {
-    const cs = view.script.filter((c) => c.team === t);
+  return ['townsfolk', 'outsider', 'minion', 'demon', 'fabled'].map((t) => {
+    const cs = [...view.script, ...(view.fabled ?? [])].filter((c) => c.team === t);
     return cs.length ? `<h3 class="team-${t}">${teamLabel[t]}</h3><div class="panel">${cs.map((c) => `<div class="list-item"><b>${esc(c.name)}</b><br><span class="small">${esc(c.ability)}</span></div>`).join('')}</div>` : '';
   }).join('');
 }
@@ -470,6 +486,11 @@ app.addEventListener('change', (e) => {
   const t = e.target;
   if (t.dataset.char) {
     t.checked ? ui.script.add(t.dataset.char) : ui.script.delete(t.dataset.char);
+  } else if (t.dataset.guess !== undefined) {
+    const row = (ui.guesses[Number(t.dataset.guess)] ??= ['', '']);
+    row[Number(t.dataset.part)] = t.value;
+    t.blur();
+    render();
   } else if (t.id === 'dayMinutes') {
     t.blur(); // done choosing: let the screen update
     send({ t: 'dayMinutes', minutes: Number(t.value) });
@@ -522,7 +543,7 @@ app.addEventListener('click', (e) => {
     case 'toggleChar': ui.showCharacter = !ui.showCharacter; return render();
     case 'nominate': ui.mode = 'nominate'; ui.selected = []; return render();
     case 'doNominate': send({ t: 'nominate', target: ui.selected[0] }); ui.mode = null; ui.selected = []; return render();
-    case 'ability': ui.mode = { ability: el.dataset.id }; ui.selected = []; return render();
+    case 'ability': ui.mode = { ability: el.dataset.id }; ui.selected = []; ui.guesses = []; return render();
     case 'doAbility': {
       const act = view.day.actions.find((x) => x.characterId === ui.mode.ability);
       send({ t: 'dayAbility', character: ui.mode.ability, choice: act?.prompt ? promptValue(act.prompt, el) : null });

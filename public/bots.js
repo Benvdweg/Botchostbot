@@ -18,7 +18,7 @@ function shuffle(arr, rnd) {
 
 function choosePlayers(game, me, prompt, rnd) {
   const n = prompt.count ?? 1;
-  let options = game.players.filter((p) => (prompt.allowSelf || p.id !== me.id) && (prompt.allowDead || p.alive));
+  let options = game.players.filter((p) => (prompt.allowSelf || p.id !== me.id) && (prompt.allowDead || p.alive) && !prompt.exclude?.includes(p.id));
   // Prefer other players; evil bots prefer targeting good players.
   const others = options.filter((p) => p.id !== me.id);
   if (others.length >= n) options = others;
@@ -169,6 +169,7 @@ function talk(game, me, firstTime, rnd) {
     info = fakeInfo(game, me, characterId, rnd);
   } else {
     characterId = game.shownCharacter(me); // a drunk bot believes its fake character
+    if (['minion', 'demon'].includes(game.def(characterId).team)) return null; // a Lunatic thinks it's evil: it keeps quiet
     info = me.inbox.filter((m) => m.when === `Night ${game.dayNumber}` && !m.text.startsWith('⚠️')).map((m) => m.text);
   }
   const name = game.def(characterId).name;

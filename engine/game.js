@@ -20,7 +20,10 @@ export class Game {
   constructor({ players, characters, script, rng = Math.random, options = {} }) {
     this.rng = rng;
     this.defs = characters;
-    this.script = (script ?? Object.keys(characters)).filter((id) => characters[id]);
+    const ids = (script ?? Object.keys(characters)).filter((id) => characters[id]);
+    // Fabled are not dealt to anyone: they are rules for the whole game (e.g. the Sentinel, the Doomsayer).
+    this.script = ids.filter((id) => characters[id].team !== 'fabled');
+    this.fabled = ids.filter((id) => characters[id].team === 'fabled');
     this.options = { demonBluffCount: 3, ...options };
     this.players = players.map((p, i) => ({
       id: p.id,
@@ -109,7 +112,7 @@ export class Game {
   }
   addStatus(p, kind, opts = {}) {
     const src = opts.source ? this.players.find((x) => x.id === opts.source) : null;
-    this.secret(`${src ? `${this.who(src)} → ` : ''}${this.who(p)} is ${kind}${opts.expires && opts.expires !== 'never' ? ` (until ${opts.expires})` : ''}.`);
+    this.secret(`${src ? `${this.who(src)} → ` : ''}${this.who(p)} is ${kind}${opts.expires && opts.expires !== 'never' ? ` (until ${typeof opts.expires === 'number' ? `night ${opts.expires}` : opts.expires})` : ''}.`);
     p.statuses.push({ kind, source: opts.source ?? null, expires: opts.expires ?? 'never', endsOnSourceDeath: !!opts.endsOnSourceDeath });
   }
   removeStatus(p, kind, source) {
@@ -122,6 +125,11 @@ export class Game {
   isImpaired(p) {
     if (p.believes) return true;
     return this.hasStatus(p, 'drunk') || this.hasStatus(p, 'poisoned');
+  }
+
+  /** Someone else's ability makes this player's information false (e.g. the Vortox for Townsfolk). */
+  forcedFalseInfo(p) {
+    return this.players.some((x) => x !== p && this.def(x.character).forcesFalseInfo?.(makeContext(this, x), p));
   }
 
   /** How a player registers to abilities: { character, team, alignment }. */
@@ -159,6 +167,7 @@ export class Game {
     if (choice == null) return 'nothing';
     if (prompt?.type === 'choosePlayers') return choice.map((id) => this.player(id).name).join(' and ');
     if (prompt?.type === 'chooseCharacter') return this.def(choice).name;
+    if (prompt?.type === 'guessCharacters') return choice.map(([id, ch]) => `${this.player(id).name} = ${this.def(ch).name}`).join(', ');
     if (prompt?.type === 'yesNo') return choice ? 'yes' : 'no';
     return String(choice);
   }
@@ -191,9 +200,12 @@ export class Game {
     for (let i = 0; i < base.minion; i++) draw('minion');
 
     // Let characters change the team counts (e.g. "+2 Outsiders"), then fill up good teams.
+    // A random number per key that stays the same while the counts are worked out (e.g. the Sentinel).
+    const rolls = {};
+    const roll = (key) => (rolls[key] ??= this.rng());
     for (let iter = 0; iter < 10; iter++) {
       const target = { ...base };
-      for (const id of all()) this.def(id).modifyCounts?.(target, { playerCount: this.players.length });
+      for (const id of [...all(), ...(this.fabled ?? [])]) this.def(id).modifyCounts?.(target, { playerCount: this.players.length, roll });
       let changed = false;
       for (const team of ['outsider', 'townsfolk']) {
         target[team] = Math.max(0, target[team]);
@@ -214,6 +226,7 @@ export class Game {
       p.character = ids[i];
       p.alignment = alignmentOfTeam(this.def(ids[i]).team);
     });
+    this.placeNextToDemon();
     for (const p of this.players) this.def(p.character).onSetup?.(makeContext(this, p));
     for (const p of this.players) this.secret(`${this.who(p)} — ${p.alignment}`);
 
@@ -221,6 +234,23 @@ export class Game {
     const notInPlay = this.script.filter((id) => ['townsfolk', 'outsider'].includes(this.def(id).team) && !inPlay.has(id));
     this.demonBluffs = this.shuffle(notInPlay).slice(0, this.options.demonBluffCount);
     if (this.demonBluffs.length) this.secret(`Demon bluffs: ${this.demonBluffs.map((id) => this.def(id).name).join(', ')}`);
+  }
+
+  /** Characters with `neighboursDemon: true` (e.g. the Marionette) swap seats' characters to sit next to the Demon. */
+  placeNextToDemon() {
+    const n = this.players.length;
+    const at = (i) => this.players[(i + n) % n];
+    for (const p of this.players) {
+      if (!this.def(p.character).neighboursDemon) continue;
+      const demonIdx = this.players.findIndex((x) => this.teamOf(x) === 'demon');
+      if (demonIdx < 0) continue;
+      const nextTo = [at(demonIdx - 1), at(demonIdx + 1)];
+      if (nextTo.includes(p)) continue;
+      const swap = this.pick(nextTo.filter((x) => x.alignment === 'good')) ?? this.pick(nextTo.filter((x) => this.teamOf(x) !== 'demon'));
+      if (!swap) continue;
+      [p.character, swap.character] = [swap.character, p.character];
+      [p.alignment, swap.alignment] = [swap.alignment, p.alignment];
+    }
   }
 
   // ---------- night ----------
@@ -234,6 +264,8 @@ export class Game {
     this.nightNumber += 1;
     this.day = null;
     this.expireStatuses('dusk');
+    // expires: a number = removed when that night starts (e.g. "drunk for 3 nights & 3 days").
+    for (const p of this.players) p.statuses = p.statuses.filter((s) => !(typeof s.expires === 'number' && s.expires <= this.nightNumber));
     this.night = { number: this.nightNumber, stage: null, queue: [], cursor: 0, current: null, prompts: {}, answers: {}, acks: {}, deaths: [], messages: {}, followups: [] };
     this.announce(`Night ${this.nightNumber} falls.`);
     if (this.nightNumber === 1) {
@@ -278,6 +310,7 @@ export class Game {
       const ab = this.nightAbility(this.def(a.characterId));
       // Skip players who died earlier tonight, or whose character changed.
       if (!ab || (!p.alive && !ab.whileDead) || this.actingCharacter(p) !== a.characterId) { n.cursor++; continue; }
+      if (this.hasStatus(p, 'asleep')) { this.secret(`${this.who(p)} does not wake tonight.`); n.cursor++; continue; }
       const ctx = makeContext(this, p, { characterId: a.characterId });
       if (ab.condition && !ab.condition(ctx)) { n.cursor++; continue; }
       const prompt = typeof ab.prompt === 'function' ? ab.prompt(ctx) : ab.prompt;
@@ -288,6 +321,7 @@ export class Game {
       }
       n.cursor++;
       this.runSafely(p, () => ab.resolve?.(ctx, null));
+      this.afterBelievedAbility(p, a.characterId, null, null);
     }
     if (this.winner) return;
     n.stage = 'results';
@@ -302,6 +336,16 @@ export class Game {
         const t = this.player(id);
         if (!prompt.allowSelf && t.id === p.id) throw new GameError('You may not choose yourself.');
         if (!prompt.allowDead && !t.alive) throw new GameError('You must choose a living player.');
+        if (prompt.exclude?.includes(t.id)) throw new GameError(`You may not choose ${t.name}.`);
+      }
+    } else if (prompt.type === 'guessCharacters') {
+      const max = prompt.max ?? 5;
+      if (!Array.isArray(choice) || !choice.length || choice.length > max) throw new GameError(`Guess 1 to ${max} players.`);
+      const ids = choice.map((g) => g?.[0]);
+      if (new Set(ids).size !== ids.length) throw new GameError('Guess each player only once.');
+      for (const [id, ch] of choice) {
+        this.player(id);
+        if (!this.script.includes(ch)) throw new GameError('Invalid character.');
       }
     } else if (prompt.type === 'chooseCharacter') {
       if (!(prompt.options ?? this.script).includes(choice)) throw new GameError('Invalid character.');
@@ -329,6 +373,7 @@ export class Game {
       n.cursor++;
       const ab = this.nightAbility(this.def(cur.characterId));
       this.runSafely(p, () => ab.resolve?.(makeContext(this, p, { characterId: cur.characterId }), choice));
+      this.afterBelievedAbility(p, cur.characterId, prompt, choice);
     }
     this.advanceNight();
   }
@@ -341,6 +386,13 @@ export class Game {
     n.acks = {};
     if (n.stage === 'reveal') this.beginChoices();
     else this.dawn();
+  }
+
+  /** A player who only thinks they are a character (Drunk, Lunatic…) used its ability: their real character may react. */
+  afterBelievedAbility(p, characterId, prompt, choice) {
+    if (!p.believes || p.believes !== characterId) return;
+    const real = this.def(p.character);
+    if (real.afterBelievedAbility) this.runSafely(p, () => real.afterBelievedAbility(makeContext(this, p, { characterId: real.id }), { characterId, prompt, choice }));
   }
 
   runSafely(p, fn) {
@@ -356,16 +408,29 @@ export class Game {
   giveEvilInfo() {
     const demons = this.players.filter((p) => this.teamOf(p) === 'demon');
     const minions = this.players.filter((p) => this.teamOf(p) === 'minion');
+    // Minions who think they are good (Marionette) are not woken; the Demon is told about them.
+    const awake = minions.filter((m) => !m.believes);
+    // Good players who think they are the Demon (Lunatic).
+    const fakeDemons = this.players.filter((p) => p.believes && this.def(p.believes).team === 'demon' && this.teamOf(p) !== 'demon');
     const names = (ps) => ps.map((p) => p.name).join(', ') || 'nobody';
+    const bluffText = (ids) => `These good characters are not in play (safe to bluff): ${ids.map((id) => this.def(id).name).join(', ')}.`;
     for (const d of demons) {
       this.tell(d, `Your minions: ${names(minions)}.`);
-      const bluffNames = this.demonBluffs.map((id) => this.def(id).name).join(', ');
-      if (bluffNames) this.tell(d, `These good characters are not in play (safe to bluff): ${bluffNames}.`);
+      for (const m of minions.filter((x) => x.believes)) this.tell(d, `${m.name} is your ${this.def(m.character).name} — they think they are the ${this.def(m.believes).name}.`);
+      for (const f of fakeDemons) this.tell(d, `${f.name} is the ${this.def(f.character).name} — they think they are the Demon.`);
+      if (this.demonBluffs.length) this.tell(d, bluffText(this.demonBluffs));
     }
-    for (const m of minions) {
+    for (const m of awake) {
       this.tell(m, `Your demon: ${names(demons)}.`);
-      const others = minions.filter((x) => x !== m);
+      const others = awake.filter((x) => x !== m);
       if (others.length) this.tell(m, `Your fellow minions: ${names(others)}.`);
+    }
+    // A fake Demon gets believable (but made-up) Demon info.
+    for (const f of fakeDemons) {
+      const fakeMinions = this.shuffle(this.players.filter((x) => x !== f)).slice(0, minions.length);
+      this.tell(f, `Your minions: ${names(fakeMinions)}.`);
+      const good = this.shuffle(this.script.filter((id) => ['townsfolk', 'outsider'].includes(this.def(id).team) && id !== f.character)).slice(0, this.options.demonBluffCount);
+      if (good.length) this.tell(f, bluffText(good));
     }
   }
 
@@ -373,6 +438,7 @@ export class Game {
     const deaths = this.night.deaths;
     this.expireStatuses('dawn');
     this.data.lastExecutedId = null;
+    this.data.someoneDiedToday = false;
     this.phase = 'day';
     this.dayNumber = this.nightNumber;
     this.announce(`Day ${this.dayNumber} begins.`);
@@ -396,27 +462,53 @@ export class Game {
   // ---------- death ----------
 
   /** Returns true if the player died. */
+  /** Alive, or only looks dead (e.g. a Zombuul after its first death). */
+  reallyAlive(p) {
+    return p.alive || !!p.undead;
+  }
+
+  /** The player looks dead to everyone (public death, no vote except the ghost vote). */
+  recordDeath(target, cause) {
+    target.alive = false;
+    if (this.phase === 'day') this.data.someoneDiedToday = true;
+    if (this.phase === 'night') this.night.deaths.push(target.id);
+    else if (cause !== 'execution') this.announce(`${target.name} dies.`);
+  }
+
   kill(target, { cause = 'ability', by = null } = {}) {
     const attacker = by ? `${this.who(this.player(by))} → ` : '';
-    if (!target.alive && !this.winner) this.secret(`${attacker}${this.who(target)} is already dead — nothing happens.`);
-    if (!target.alive || this.winner) return false;
+    if (!this.reallyAlive(target) && !this.winner) this.secret(`${attacker}${this.who(target)} is already dead — nothing happens.`);
+    if (!this.reallyAlive(target) || this.winner) return false;
     if (cause === 'demon' && this.hasStatus(target, 'protected')) {
       this.secret(`${attacker}${this.who(target)} is attacked by the Demon but is protected.`);
       return false;
     }
-    const def = this.def(target.character);
-    if (def.preventDeath?.(makeContext(this, target), { cause, by })) {
-      this.secret(`${attacker}${this.who(target)} would die (${cause}) but survives thanks to their ability.`);
+    if (cause === 'execution' && this.hasStatus(target, 'safe-from-execution')) {
+      this.secret(`${this.who(target)} is executed but is safe from execution.`);
+      this.announce(`${target.name} does not die.`);
       return false;
     }
-    this.secret(`${attacker}${this.who(target)} dies (${cause}).`);
     if (cause === 'execution') {
       this.data.lastExecutedId = target.id;
       if (this.phase === 'day' && this.day) this.day.executionOccurred = true;
     }
-    target.alive = false;
-    if (this.phase === 'night') this.night.deaths.push(target.id);
-    else if (cause !== 'execution') this.announce(`${target.name} dies.`);
+    const def = this.def(target.character);
+    const prevent = def.preventDeath?.(makeContext(this, target), { cause, by });
+    if (prevent === 'fake') {
+      // Looks dead, but isn't (Zombuul): no death abilities trigger, and the game goes on.
+      this.secret(`${attacker}${this.who(target)} seems to die (${cause}) — but is still alive.`);
+      if (target.alive) { target.undead = true; this.recordDeath(target, cause); }
+      this.checkWin();
+      return true;
+    }
+    if (prevent) {
+      this.secret(`${attacker}${this.who(target)} would die (${cause}) but survives thanks to their ability.`);
+      return false;
+    }
+    this.secret(`${attacker}${this.who(target)} dies (${cause}).`);
+    const looked = target.alive;
+    target.undead = false;
+    if (looked) this.recordDeath(target, cause);
     // Others react first (e.g. a Scarlet Woman taking over), then the dying player's own ability.
     for (const other of this.players) {
       if (other === target) continue;
@@ -435,9 +527,9 @@ export class Game {
       const r = this.def(p.character).checkWin?.(makeContext(this, p));
       if (r) return this.endGame(r.winner, r.reason);
     }
-    const demonAlive = this.players.some((p) => p.alive && this.teamOf(p) === 'demon');
+    const demonAlive = this.players.some((p) => this.reallyAlive(p) && this.teamOf(p) === 'demon');
     if (!demonAlive) return this.endGame('good', 'The Demon is dead.');
-    if (this.alive().length <= 2) return this.endGame('evil', 'Only two players are left alive.');
+    if (this.players.filter((p) => this.reallyAlive(p)).length <= 2) return this.endGame('evil', 'Only two players are left alive.');
   }
 
   endGame(winner, reason) {
@@ -543,7 +635,7 @@ export class Game {
       this.runSafely(p, () => {
         if (def.onExecuted?.(makeContext(this, p, { characterId: def.id })) === false) handled = true;
       });
-      if (!handled && p.alive) this.kill(p, { cause: 'execution' });
+      if (!handled && this.reallyAlive(p)) this.kill(p, { cause: 'execution' });
       else if (!handled) this.announce(`${p.name} was already dead.`);
     } else {
       if (!this.day.executionOccurred) this.announce('Nobody is executed today.');
@@ -578,14 +670,16 @@ export class Game {
     if (this.phase !== 'day') return [];
     const out = [];
     const own = this.actingCharacter(p);
-    for (const id of this.script) {
+    for (const id of [...this.script, ...(this.fabled ?? [])]) {
       const def = this.def(id);
       const ab = def.day;
       if (!ab) continue;
-      if (id !== own && !ab.bluffable) continue;
+      const fabled = def.team === 'fabled'; // everyone may use a Fabled's day ability
+      if (id !== own && !fabled && !ab.bluffable) continue;
       if (!p.alive && !ab.whileDead) continue;
       const key = `day:${id}`;
       if ((p.used[key] ?? 0) >= (ab.uses ?? Infinity)) continue;
+      if (ab.condition && !ab.condition(makeContext(this, p, { characterId: id, fake: id !== own && !fabled }))) continue;
       out.push({ characterId: id, characterName: def.name, label: ab.label ?? `Use ${def.name} ability`, prompt: ab.prompt ?? null });
     }
     return out;
@@ -598,7 +692,7 @@ export class Game {
     if (!action) throw new GameError('You cannot use that ability now.');
     const def = this.def(characterId);
     if (def.day.prompt) this.validateChoice(p, def.day.prompt, choice);
-    const fake = this.actingCharacter(p) !== characterId;
+    const fake = this.actingCharacter(p) !== characterId && def.team !== 'fabled';
     this.secret(`${this.who(p)} ${fake ? 'BLUFFS using' : 'uses'} the ${def.name} ability${def.day.prompt ? ` on ${this.describeChoice(def.day.prompt, choice)}` : ''}${!fake && this.isImpaired(p) ? ' — but is drunk/poisoned' : ''}.`);
     p.used[`day:${characterId}`] = (p.used[`day:${characterId}`] ?? 0) + 1;
     this.runSafely(p, () => def.day.resolve(makeContext(this, p, { characterId, fake }), choice ?? null));
@@ -672,6 +766,7 @@ export class Game {
       // The full Storyteller log: for everyone once the game is over, otherwise only on the host's request.
       storytellerLog: this.phase === 'ended' || opts.storyteller ? this.storytellerLog ?? [] : undefined,
       script: this.script.map((id) => this.charInfo(id)),
+      fabled: (this.fabled ?? []).map((id) => this.charInfo(id)),
       you: {
         id: p.id,
         name: p.name,
