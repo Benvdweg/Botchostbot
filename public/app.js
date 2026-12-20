@@ -264,7 +264,7 @@ function lobbyScreen() {
   const byTeam = (team) => v.characters.filter((c) => c.team === team);
   const scriptHtml = v.isHost ? `<div class="panel">
       <h2>Characters in this game</h2>
-      <select id="scriptSel">${v.scripts.map((s) => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('')}<option value="__all">All characters</option></select>
+      <select id="scriptSel">${v.scripts.map((s) => `<option value="${esc(s.id)}" ${ui.scriptId === s.id ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}<option value="__all" ${ui.scriptId === '__all' ? 'selected' : ''}>All characters</option></select>
       ${['townsfolk', 'outsider', 'minion', 'demon'].map((t) => `<h3 class="team-${t}">${teamLabel[t]}</h3>${byTeam(t).map((c) => `<label class="row list-item"><input type="checkbox" data-char="${c.id}" ${ui.script.has(c.id) ? 'checked' : ''}><span class="grow"><b>${esc(c.name)}</b><br><span class="small muted">${esc(c.ability)}</span></span></label>`).join('') || '<p class="muted small">None yet.</p>'}`).join('')}
     </div>
     <div class="panel row">
@@ -314,7 +314,7 @@ function townTab() {
   const you = view.you;
   let actionHtml = '';
   if (ui.mode === 'nominate') {
-    actionHtml = `<div class="panel"><p class="big">Who do you nominate?</p>${playerPicker({ allowSelf: true, allowDead: true, exclude: d.nominees })}<p class="small muted center">Players already nominated today are greyed out.</p>}
+    actionHtml = `<div class="panel"><p class="big">Who do you nominate?</p>${playerPicker({ allowSelf: true, allowDead: true, exclude: d.nominees })}<p class="small muted center">Players already nominated today are greyed out.</p>
       <div class="row"><button class="primary grow" data-action="doNominate" ${ui.selected.length === 1 ? '' : 'disabled'}>Nominate</button><button data-action="cancel">Cancel</button></div></div>`;
   } else if (ui.mode?.ability) {
     const a = d.actions.find((x) => x.characterId === ui.mode.ability);
@@ -394,6 +394,18 @@ function storytellerLog() {
   }).join('') || '<p class="muted">Nothing yet.</p>'}</div>`;
 }
 
+/** Host only: let a bot play for someone who left or whose phone died, so the game doesn't stall. */
+function seatsPanel() {
+  const humans = view.lobby.filter((p) => !p.bot && p.id !== view.host);
+  if (!humans.length) return '';
+  const offline = humans.filter((p) => !p.online).length;
+  return `<details class="panel" style="margin-top:32px" ${offline ? 'open' : ''}>
+    <summary>Players${offline ? ` — ⚠️ ${offline} offline` : ''} (host)</summary>
+    <p class="small muted">If someone left or their phone died, a bot can play their seat so the game goes on.</p>
+    ${humans.map((p) => `<div class="row list-item"><span class="grow">${esc(p.name)} ${p.online ? '' : '<span class="badge">offline</span>'}</span><button class="small" data-action="botTakeOver" data-id="${p.id}">🤖 Bot takes over</button></div>`).join('')}
+  </details>`;
+}
+
 function storytellerScreen() {
   return `<h1>🕵️ Storyteller log</h1>
     <p class="small muted">Everything that has happened, secrets included. Newest at the bottom.</p>
@@ -402,7 +414,11 @@ function storytellerScreen() {
     <button class="block" data-action="closeLog" style="margin-top:12px">Close</button>`;
 }
 
+let renderDeferred = false;
 function render() {
+  // Redrawing would close a dropdown the user has open: wait until they're done with it.
+  if (document.activeElement?.tagName === 'SELECT' && app.contains(document.activeElement)) { renderDeferred = true; return; }
+  renderDeferred = false;
   const night = view?.phase === 'night';
   document.body.classList.toggle('night', night);
   // Reset selection whenever a new prompt appears.
@@ -417,6 +433,7 @@ function render() {
   else if (view.phase === 'day') html = dayScreen();
   else if (view.phase === 'ended') html = endScreen();
   if (ui.showLog && view?.storytellerLog && view.phase !== 'ended') html = storytellerScreen();
+  const seats = view?.isHost && ['night', 'day'].includes(view.phase) && !ui.showLog ? seatsPanel() : '';
   const cheatBtn = view?.isHost && view.storytellerLog && !['lobby', 'ended'].includes(view.phase) && !ui.showLog
     ? '<button class="small block" data-action="openLog" style="margin-top:32px;opacity:.6">🕵️ Storyteller log (shows all secrets)</button>' : '';
   const leaveBtn = saved()?.room && (view || saved()?.playerId) ? `<button class="small block" data-action="leave" style="margin-top:32px;opacity:.6">${room ? 'End game & stop hosting' : 'Leave game'}</button>` : '';
@@ -426,15 +443,19 @@ function render() {
   const focused = document.activeElement === input;
   const box = document.getElementById('chatBox');
   const atBottom = !box || box.scrollTop + box.clientHeight >= box.scrollHeight - 20;
-  app.innerHTML = statusBar() + html + cheatBtn + leaveBtn;
+  app.innerHTML = statusBar() + html + seats + cheatBtn + leaveBtn;
   const input2 = document.getElementById('chatInput');
   if (input2) { input2.value = typed; if (focused) input2.focus(); }
   const box2 = document.getElementById('chatBox');
   if (box2 && atBottom) box2.scrollTop = box2.scrollHeight;
-  if (view?.phase !== 'lobby') ui.script = null;
+  if (view?.phase !== 'lobby') { ui.script = null; ui.scriptId = null; }
 }
 
 // ---------- events ----------
+
+app.addEventListener('focusout', (e) => {
+  if (e.target.tagName === 'SELECT' && renderDeferred) setTimeout(() => { if (renderDeferred) render(); });
+});
 
 app.addEventListener('submit', (e) => {
   e.preventDefault();
@@ -450,12 +471,14 @@ app.addEventListener('change', (e) => {
   if (t.dataset.char) {
     t.checked ? ui.script.add(t.dataset.char) : ui.script.delete(t.dataset.char);
   } else if (t.id === 'dayMinutes') {
+    t.blur(); // done choosing: let the screen update
     send({ t: 'dayMinutes', minutes: Number(t.value) });
   } else if (t.id === 'scriptSel') {
+    t.blur();
     const s = view.scripts.find((x) => x.id === t.value);
+    ui.scriptId = t.value;
     ui.script = new Set(s ? s.characters : view.characters.map((c) => c.id));
     render();
-    document.getElementById('scriptSel').value = t.value;
   }
 });
 
@@ -481,8 +504,13 @@ app.addEventListener('click', (e) => {
       return connectTo(code, { t: 'join', name: name() });
     }
     case 'leave':
-      if (!confirm(room ? 'Leave and END this game for everyone?' : 'Leave this game?')) return;
-      if (!room && conn && view?.phase === 'lobby') send({ t: 'leave' });
+      if (!confirm(room ? 'Leave and END this game for everyone?' : view && view.phase !== 'lobby' && view.phase !== 'ended' ? 'Leave this game? A bot will play your seat.' : 'Leave this game?')) return;
+      if (!room && conn && view && view.phase !== 'ended') {
+        // Wait for the host to confirm ('forget'), so the message isn't lost in the reload.
+        send({ t: 'leave' });
+        setTimeout(() => leave(), 3000);
+        return;
+      }
       return leave();
     case 'move': return send({ t: 'move', playerId: el.dataset.id, dir: Number(el.dataset.dir) });
     case 'kick': return send({ t: 'kick', playerId: el.dataset.id });
@@ -504,6 +532,9 @@ app.addEventListener('click', (e) => {
     case 'cancel': ui.mode = null; ui.selected = []; return render();
     case 'vote': return send({ t: 'vote', yes: el.dataset.yes === '1' });
     case 'closeVote': return send({ t: 'closeVote' });
+    case 'botTakeOver':
+      if (confirm(`Let a bot play for ${player(el.dataset.id)?.name}? They can't come back into this game.`)) send({ t: 'botTakeOver', playerId: el.dataset.id });
+      return;
     case 'addTime': return send({ t: 'addTime', minutes: Number(el.dataset.min) });
     case 'endDay': if (confirm('End the day? If someone is about to be executed, they die.')) send({ t: 'endDay' }); return;
     case 'saveBluff': return send({ t: 'bluff', character: document.getElementById('bluffChar').value, backup: document.getElementById('bluffBackup').checked });

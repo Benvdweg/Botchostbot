@@ -143,6 +143,25 @@ export class Room {
     this.players.push({ id: randomId(6), name, token: randomId(16), bot: true });
   }
 
+  /**
+   * A bot takes over a player's seat mid-game (they left, or their phone died),
+   * so the game doesn't wait for them forever.
+   */
+  botTakeOver(playerId, message) {
+    const p = this.players.find((x) => x.id === playerId);
+    if (!p) throw new GameError('Unknown player.');
+    if (p.id === this.hostId) throw new GameError('The host cannot be replaced by a bot.');
+    if (p.bot) return;
+    p.bot = true;
+    p.token = randomId(16); // their old phone can no longer rejoin as this player
+    for (const c of this.conns.get(p.id) ?? []) c.send({ t: 'forget', message });
+    this.conns.delete(p.id);
+    if (this.game) {
+      this.game.announce(`🤖 A bot takes over for ${p.name}.`);
+      this.game.secret(`🤖 A bot now plays ${this.game.who(this.game.player(p.id))}.`);
+    }
+  }
+
   addPlayer(name) {
     name = String(name ?? '').trim().slice(0, 20);
     if (!name) throw new GameError('Enter a name.');
@@ -200,7 +219,7 @@ export class Room {
       }
       case 'leave': {
         if (isHost) throw new GameError('The host cannot leave — end the game instead.');
-        if (g) throw new GameError('You cannot leave during a game.');
+        if (g) { this.botTakeOver(playerId); break; }
         this.players = this.players.filter((p) => p.id !== playerId);
         this.conns.delete(playerId);
         conn.send({ t: 'forget' });
@@ -217,6 +236,7 @@ export class Room {
         break;
       }
       case 'addBot': hostOnly(); this.addBot(); break;
+      case 'botTakeOver': hostOnly(); needGame(); this.botTakeOver(msg.playerId, 'The host let a bot take over your seat.'); break;
       case 'dayMinutes': {
         hostOnly();
         if (g) throw new GameError('The game has already started.');

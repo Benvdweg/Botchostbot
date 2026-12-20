@@ -463,11 +463,18 @@ export class Game {
     d.nominees.push(b.id);
     this.announce(`${a.name} nominates ${b.name}.`);
     const def = this.def(this.actingCharacter(b));
+    const executedBefore = d.executionOccurred;
     let open = true;
     this.runSafely(b, () => {
       if (def.onNominated?.(makeContext(this, b, { characterId: def.id }), { nominator: a }) === false) open = false;
     });
-    if (open && !this.winner && this.phase === 'day') d.vote = { nominator: a.id, nominee: b.id, votes: {} };
+    if (this.winner || this.phase !== 'day') return;
+    // An execution during the nomination (e.g. the Virgin's) is today's execution: the day ends.
+    if (!executedBefore && d.executionOccurred) {
+      this.announce('The day ends.');
+      return this.startNight();
+    }
+    if (open) d.vote = { nominator: a.id, nominee: b.id, votes: {} };
   }
 
   canVote(p) {
@@ -598,6 +605,7 @@ export class Game {
   // ---------- table talk ----------
 
   say(playerId, text) {
+    if (this.phase === 'night') throw new GameError('No talking at night.');
     const p = this.player(playerId);
     text = String(text ?? '').trim().slice(0, 300);
     if (!text) return;

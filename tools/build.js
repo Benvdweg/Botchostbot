@@ -2,7 +2,7 @@
 // Also checks every character file, so mistakes show up here instead of mid-game.
 import { cp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { loadCharacters } from './load-characters.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -30,4 +30,4 @@ export async function build() {
   console.log(`Built _site/ with ${Object.keys(characters).length} characters and ${scripts.length} script(s).`);
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) await build();
+if (import.meta.url === pathToFileURL(process.argv[1]).href) await build();

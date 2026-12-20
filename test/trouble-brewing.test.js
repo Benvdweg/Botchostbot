@@ -110,16 +110,17 @@ test('Butler can vote only after their chosen Master votes', () => {
   game.vote('p1', true);
 });
 
-test("Virgin execution is recorded as today's execution", () => {
+test("Virgin execution is today's execution and ends the day", () => {
   const game = fixedGame(['villager', 'virgin', 'imp', 'villager', 'villager']);
   game.start();
   finishNight(game);
   game.nominate('p0', 'p1');
 
   assert.equal(game.player('p0').alive, false);
-  assert.equal(game.day.executionOccurred, true);
   assert.equal(game.data.lastExecutedId, 'p0');
-  game.endDay();
+  assert.ok(game.publicLog.some((entry) => entry.text === 'The day ends.'));
+  assert.equal(game.phase, 'night');
+  assert.equal(game.day, null);
   assert.ok(!game.publicLog.some((entry) => entry.text === 'Nobody is executed today.'));
 });
 
