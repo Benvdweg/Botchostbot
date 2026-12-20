@@ -1,0 +1,166 @@
+# Development rules
+
+The rules for working on this project, so it stays easy to change.
+**After every big update, go through the [checklist](#9-checklist-after-a-big-update)**
+and keep the [known tech debt](#10-known-tech-debt) list up to date.
+
+For *writing characters*, see [CHARACTERS.md](CHARACTERS.md). This file is about the code around them.
+
+---
+
+## 1. Architecture: who does what
+
+| Part | Files | Job |
+|---|---|---|
+| **Engine** | `engine/` | The Storyteller: rules, night order, deaths, votes, win checks. Pure logic: no DOM, no network, no `localStorage`. |
+| **Characters** | `characters/` | One file per character. Only talks to the game through `ctx` and the helpers. |
+| **Room** | `public/room.js` | Runs on the host's phone: players, connections, saving, timers, turning messages into engine calls. |
+| **Bots** | `public/bots.js` | Play through the same engine methods as humans. |
+| **UI** | `public/app.js`, `style.css` | Draws whatever `view` the host sends. Has no game rules. |
+| **Network** | `public/net.js` | Moves messages. Knows nothing about the game. |
+| **Tools** | `tools/` | Build, local server, character loading for Node. |
+
+Rules:
+
+1. **The engine knows no specific character.** No `'butler'`, `'imp'` or other ids in `engine/`.
+   If a character needs something new, add a **general hook or status** (like `onOtherDeath`,
+   `preventDeath → 'fake'`, `forcesFalseInfo`, status `'asleep'`), document it in CHARACTERS.md, and use it.
+2. **A character never reaches into another character.** No `trueCharacter(p) === 'scarletwoman'` checks
+   in another file. React through a hook instead (the Scarlet Woman uses `onOtherDeath`).
+3. **The host's phone is the only source of truth.** Other phones only send requests (`{ t: 'vote', … }`)
+   and draw the `view` they get back. Never trust a phone: every rule is checked in the room/engine,
+   even if the UI already hides the button.
+4. **The UI has no rules.** If the UI has to work something out ("may I nominate?"), the engine should
+   put the answer in the view instead.
+
+## 2. Secrets
+
+- `viewFor(playerId)` is the **only** way game state reaches a phone. Each player gets only what they
+  may know: never send the whole game, other players' characters, statuses or inboxes.
+- The Storyteller log goes to the host (who *is* the server anyway) and to everyone when the game ends.
+- Everything secret that happens gets a line in the Storyteller log (`game.secret` / `ctx.secret`),
+  so the log can explain the whole game afterwards.
+- Public text (`announce`) must never give away a secret. Example: "Nobody died", not "the Soldier survived".
+
+## 3. Engine rules
+
+- **Player mistakes throw `GameError`** (from `engine/errors.js`) with a short message for the player.
+  Anything else is a bug. Character code runs inside `runSafely`, so a broken character never stops the game.
+- **Game state must stay saveable:** `toJSON()` uses `structuredClone`. No functions, class instances or
+  `Map`s in the game state. Only `night.followups` (from `ctx.ask`) has functions and is dropped when saving.
+- **Randomness goes through `game.rng`** (`ctx.random/pick/shuffle/chance`), so tests can fix the seed.
+  `Math.random` only in the UI/room, `Date.now` only for real-time things (the day timer).
+- **Effects vs. information:**
+  `ctx.impaired` → effects do nothing (drunk, poisoned, bluffing).
+  `ctx.falseInfo` → information must be false (impaired *or* the Vortox).
+  Information abilities use `ctx.falseInfo`; effects use `ctx.impaired`.
+- **Info abilities use `registration` / `registersAs`**, never `trueCharacter`, so misregistration
+  (Recluse, Spy, red herrings) keeps working.
+- **"Alive" vs. "looks alive":** `p.alive` is what the table sees. `game.reallyAlive(p)` also counts
+  a player who only looks dead (Zombuul). Win checks use `reallyAlive`.
+- **Every new prompt type** needs: validation in `validateChoice`, a description in `describeChoice`,
+  a UI in `promptUI`/`promptValue`, a bot answer in `answerFor`, and a line in CHARACTERS.md.
+- **Every new prompt option** (like `exclude`) must be respected in three places: engine validation,
+  the UI, and the bots. (Bots once ignored `exclude` and the game stalled.)
+
+## 4. Room, network and saving
+
+- Every message type in `Room.handle` checks **who** may send it (`hostOnly()`), and **when** (`needGame()`).
+- The room saves after every change (`broadcast()` → `save()`), so the host can reload. New room-level
+  settings (like `dayMinutes`) must be saved and loaded too.
+- Timers (bots, the day timer) are restarted from `broadcast()` and must survive a host reload.
+- The game must never wait forever for one player: anyone can be replaced by a bot (`botTakeOver`).
+  A new "everyone must…" step has to work with bots too.
+- Send the **time left**, not a clock time: phones' clocks differ.
+
+## 5. UI rules
+
+- **Escape all text** that goes into HTML with `esc()`, especially names, chat and character text.
+- The screen is redrawn from `view` on every update. State the user is typing or choosing must live
+  in `ui` (like `ui.guesses`, `ui.scriptId`) or it gets lost. Don't redraw under an open dropdown.
+- Every action button sends one message; the host answers with the new state or an error toast.
+- Player-facing text is plain, short English. No ids, no stack traces.
+- Must work on a phone: big buttons, no hover-only things, works without internet in `?local` mode.
+
+## 6. Bots
+
+- Bots only use the public game methods humans use (`answer`, `ack`, `vote`, `nominate`, `say`, `setBluff`).
+- Bots follow every prompt rule (`allowSelf`, `allowDead`, `exclude`, `count`). A refused bot action
+  must not be counted as done.
+- Bots may read the game state to *decide* (they run on the host), but must not act on secrets a
+  human in their seat wouldn't have, unless it's clearly marked as a simplification.
+
+## 7. Tests and tooling
+
+- `npm test` and `npm run build` must pass on **Windows and Linux** (paths: use `pathToFileURL`/`path`,
+  not string concatenation).
+- **Every new character gets a test** of its main rule (and its drunk/poisoned case if it gives info).
+- **Every script gets a bots-play-to-the-end test** (see `test/teensyville.test.js`): it catches stalls
+  and character crashes (`⚠️` messages).
+- Every bug fix gets a test that failed before the fix, where possible.
+- Tests in `test/engine.test.js` and `test/bots.test.js` use `test/fixtures/characters`, so editing
+  real characters never breaks them. Don't edit the fixtures.
+
+## 8. Code style
+
+- Small files, small functions. A character file should usually be under ~40 lines.
+- Comments explain **why** or **what the rule is**, not what the next line does.
+- No leftovers: unused imports, stray comments, debug logs, copy-pasted duplicates.
+- One way to do one thing: if two places do the same work, share it (or note it in the debt list).
+- Docs move with the code: new hook/prompt/status → CHARACTERS.md. New feature → README.
+- Commits: one topic per commit, a message that says what changed.
+
+---
+
+## 9. Checklist after a big update
+
+Go through this after every big change, and fix or note what fails.
+
+**Architecture**
+- [ ] No character ids in `engine/`. Check with
+      `for f in characters/*.js; do grep -Hn "'$(basename $f .js)'" engine/*.js; done`
+      (known hits: `'butler'`, `'fortuneteller'` — see §10; `'drunk'` is the status, that's fine).
+- [ ] No character file checks for another specific character.
+- [ ] No game rules in `app.js`; no DOM/network in `engine/`.
+
+**Secrets and safety**
+- [ ] New view fields reveal nothing the player shouldn't know.
+- [ ] New messages in `Room.handle` check host/game/phase; the engine re-checks the rules.
+- [ ] All new HTML text goes through `esc()`.
+
+**Engine**
+- [ ] Player errors are `GameError`; new character code runs inside `runSafely`.
+- [ ] Game state is still saveable (no functions/classes added to it).
+- [ ] Randomness via `game.rng`; info uses `falseInfo` + `registration`; effects use `impaired`.
+- [ ] New prompt types/options handled in engine, UI and bots.
+
+**Never stuck**
+- [ ] A game can't wait forever on one player (bots can take over, prompts can always be answered).
+- [ ] Bots-play-to-the-end tests pass for every script.
+
+**Tests, docs, tools**
+- [ ] `npm test` passes, `npm run build` builds `_site/` (on Windows too).
+- [ ] New characters/bug fixes have tests.
+- [ ] CHARACTERS.md / README match the code.
+- [ ] No leftovers (unused imports, debug code, stray comments).
+- [ ] The [known tech debt](#10-known-tech-debt) list is updated: remove what's fixed, add what's new.
+
+---
+
+## 10. Known tech debt
+
+Things we know are not as they should be. Fix them when touching that code; add new ones here.
+
+| What | Where | Why it matters |
+|---|---|---|
+| The engine hard-codes the **Butler** (voting) and the **Fortune Teller** red herring. | `engine/game.js` (`canSubmitVote`, `registration`) | Breaks rule 1; should become a `canVote` hook and a `registration` hook with the viewer. |
+| Room, UI and network have **no tests**. | `public/room.js`, `app.js`, `net.js` | Only engine/bots/characters are tested; room bugs (leave, takeover, timer) were found by hand. |
+| The UI **redraws everything** with `innerHTML`. | `public/app.js` | Needs workarounds for focus, scroll, dropdowns and form inputs. |
+| `ctx.ask` questions are **lost when the host reloads** mid-question. | `engine/game.js` (`toJSON`) | Functions can't be saved; the night goes on without the answer. |
+| The "I'm the X" **claim parsing exists twice**. | `public/bots.js`, `engine/helpers.js` | Should be one shared function. |
+| **Loader duplication**: browser loader lacks the duplicate-id check. | `public/loader.js`, `tools/load-characters.js` | Could share the validation. |
+| **Poisoner and Venomist** are the same character. | `characters/` | Venomist is an old example; remove it or make it different. |
+| Leftover comments: `//frfr` (Librarian), "EXAMPLE character" on real characters. | `characters/` | Noise. |
+| Simplified rules (no human Storyteller): Pixie madness = chat claim, Fisherman advice, Doomsayer victim, Klutz not forced, Lunatic has no bluff panel. | `characters/` | Fine for now; revisit if players find them unfair. |
+| Mayor + Vortox on the same day: winner depends on seat order. | `engine/game.js` (`checkWin`) | No priority between win conditions. |
+| Room codes are 4 letters on a public PeerJS server. | `public/net.js` | Anyone who guesses a code can join an open lobby. |
