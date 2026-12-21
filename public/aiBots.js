@@ -49,6 +49,15 @@ export class AiBots {
    * Returns { acted, wakeIn } like botStep.
    */
   step(game, botIds, onDone, now = Date.now()) {
+    if (game !== this.game) {
+      // A new game in the room (seat ids and day numbers repeat): forget everything from the last one.
+      // Answers still on their way for the old game are dropped by their still() checks.
+      this.game = game;
+      this.busy = new Set();
+      this.done = new Set();
+      this.days = {};
+      this.talking = false;
+    }
     let acted = false;
     let needsBluff = false;
     const bots = botIds.map((id) => game.players.find((p) => p.id === id)).filter(Boolean);
@@ -77,8 +86,9 @@ export class AiBots {
    * and return false if they did nothing.
    */
   think(key, { question, me, game, still, apply, fallback, maxTokens = 220 }, onDone) {
-    if (this.busy.has(key) || this.done.has(key)) return false;
-    this.busy.add(key);
+    const { busy, done } = this; // this game's bookkeeping, even if a new game starts while the model thinks
+    if (busy.has(key) || done.has(key)) return false;
+    busy.add(key);
     const messages = [{ role: 'system', content: this.situation(game, me.id) }, { role: 'user', content: question }];
     (async () => {
       let changed = false;
@@ -97,8 +107,8 @@ export class AiBots {
       } finally {
         clearTimeout(timer);
       }
-      this.busy.delete(key);
-      this.done.add(key);
+      busy.delete(key);
+      done.add(key);
       onDone(changed);
     })();
     return true;
@@ -305,7 +315,7 @@ export class AiBots {
         return changed;
       },
     }, (changed) => {
-      this.talking = false;
+      if (this.game === game) this.talking = false; // an old game's answer doesn't unlock the new game's talk
       mem.nextAt = Date.now() + (reply ? 800 : PAUSE); // answers come quickly; own talk leaves room for humans
       onDone(changed);
     });

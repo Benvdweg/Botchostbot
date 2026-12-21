@@ -33,7 +33,7 @@ Everyone sits together and talks as usual. The phones do the Storyteller's job:
     12 GB of graphics memory use `qwen2.5:7b`) or LM Studio and enter its address (Ollama:
     `http://localhost:11434/v1`, LM Studio: `http://localhost:1234/v1`), then pick a model from the list.
     Bigger models play better; 14B answers in about 3 seconds on a recent graphics card. On the GitHub Pages site, let the app accept the site: Ollama needs
-    `OLLAMA_ORIGINS=https://beppep.github.io`, LM Studio needs CORS switched on; the browser may also ask
+    `OLLAMA_ORIGINS=https://benvdweg.github.io`, LM Studio needs CORS switched on; the browser may also ask
     to allow access to local devices.
   * If the model is still loading, fails or answers nonsense, the simple bots play for it, so the game never stalls.
 * **Storyteller log** 🕵️: everything that happens, secrets included (who is what, every choice, poison,
@@ -53,7 +53,7 @@ Teensyville scripts (5–6 players) Lleech of Distrust, Race to the Bottom and F
 
 There is no server. **The phone that creates the game is the host**: it runs the game and keeps the secrets.
 The other phones connect straight to it (WebRTC, via [PeerJS](https://peerjs.com)'s free matchmaking server).
-So the whole app is just static files on GitHub Pages: **https://beppep.github.io/botchostbot/**
+So the whole app is just static files on GitHub Pages: **https://benvdweg.github.io/Botchostbot/**
 
 * The host's phone must keep the app open during the game (it asks the screen to stay on).
 * If the host's page reloads, the game is saved on that phone and continues; other phones reconnect by themselves.

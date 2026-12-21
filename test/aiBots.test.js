@@ -70,6 +70,24 @@ test('AI bots talk, nominate and vote with what the model says', async () => {
   assert.ok(g.publicLog.some((l) => /nominates/.test(l.text)), 'a bot nominated');
 });
 
+test('the same AI bots play a second game in the room just like the first', async () => {
+  const log = [];
+  const model = sensibleModel(log);
+  const first = newGame(7, 7 * 77);
+  const ai = new AiBots(model, first.rnd);
+  await play(first.g, ai, first.ids);
+  assert.ok(first.g.winner);
+
+  const second = newGame(7, 6 * 77); // same seat ids and day numbers as the first game
+  const asked = log.length;
+  await play(second.g, ai, second.ids);
+  assert.ok(second.g.winner, 'the second game finished');
+  assert.ok(log.length > asked, 'the model was asked again');
+  assert.ok(second.g.chat.some((m) => m.text === 'I have my eye on someone.'), 'the bots talk in the second game');
+  const evil = second.g.players.filter((p) => p.alignment === 'evil');
+  assert.ok(evil.every((p) => second.g.bluffs[p.id]), 'every evil bot picked a cover story');
+});
+
 test('a model that talks nonsense never stalls the game: the simple bots take over', async () => {
   const { g, ids, rnd } = newGame(6, 99);
   await play(g, new AiBots(nonsenseModel, rnd), ids);
