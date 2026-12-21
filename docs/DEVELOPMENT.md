@@ -112,6 +112,10 @@ Rules:
 - Don't make the model dig facts out of the chat: work them out in code and give them to it. `factSheet(view)`
   lists claims (and changed claims), each player's info, deaths, nominations, votes and clashing claims.
   Small models are bad at bookkeeping but fine at talking about a list.
+- Let the model **reason in one go, then talk**: each day every AI bot makes a private plan (`plan()`: thoughts,
+  suspect, what to tell the table, who to nominate), stored in `game.data.aiPlans`. Its chat and votes build on
+  that plan. Don't add model calls to the start of the day: good bots open with their claim before planning,
+  so the table isn't silent while the model thinks.
 - Every AI decision has a **fallback** to the simple bot (`bots.js`) for when the model fails, is too slow or
   answers nonsense. Check whether the question still matters (`still()`) before acting on a late answer.
 - Models only ever run on the host's own computer (in the browser or a local app). No online AI services
@@ -188,6 +192,6 @@ Things we know are not as they should be. Fix them when touching that code; add 
 | Simplified rules (no human Storyteller): Pixie madness = chat claim, Fisherman advice, Doomsayer victim, Klutz not forced, Lunatic has no bluff panel. | `characters/` | Fine for now; revisit if players find them unfair. |
 | Mayor + Vortox on the same day: winner depends on seat order. | `engine/game.js` (`checkWin`) | Needs a rules decision: which win condition goes first. |
 | Room codes are 4 letters on a public PeerJS server. | `public/net.js` | Accepted: easy to type. Anyone who guesses a code can join an open lobby. |
-| AI bot prompts are tuned on **one model** (Qwen 2.5 14B via Ollama) over one day of play; the automated tests use a fake model. | `public/aiBots.js` | Smaller models (3B in the browser) may still leak evil secrets or talk about themselves in the third person. Tune with more real games, especially later days and the browser models. |
+| AI bot prompts are tuned on **one model** (Qwen 2.5 14B via Ollama) over a few two-day games; the automated tests use a fake model. | `public/aiBots.js` | Bots still misread some abilities (an Undertaker thinking a night death was an execution) and day 1 rarely ends in an execution. Smaller models (3B in the browser) are untested with the current prompts. Needs per-character hints and a test bench that plays whole games. |
 | `claimedIn` (recognising "I'm the Chef" in chat) exists twice: in `engine/game.js` and in `public/aiBots.js`. | `engine/game.js`, `public/aiBots.js` | `public/` can't import `engine/` in both the tests and the built site (different paths). Keep them the same, or give `public/` and `engine/` one shared import path. |
 | The in-browser model engine (WebLLM 0.2.x) loads from a CDN (esm.run). | `public/brain.js` | Needs internet the first time; a CDN outage breaks the in-browser mode (the local app mode still works). |

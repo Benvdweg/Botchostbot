@@ -23,6 +23,10 @@ function sensibleModel(log = []) {
         const n = Number(q.match(/Choose (\d+) player/)?.[1] ?? 1);
         return JSON.stringify({ players: list('from').slice(0, n) });
       }
+      if (q.includes('"thoughts"')) {
+        const first = q.match(/alive players: ([^)]+)\)/)?.[1].split(', ')[0];
+        return JSON.stringify({ thoughts: 'I have thought it through.', suspect: first, share: 'Nothing odd.', nominate: first });
+      }
       if (q.includes('Safe choices')) return JSON.stringify({ character: list('Safe choices')[0] });
       if (q.includes('"character"')) return JSON.stringify({ character: list('from')[0] });
       if (q.includes('"option"')) return JSON.stringify({ option: list('one of')[0] });
@@ -183,4 +187,56 @@ test('the fact sheet lists claims, clashes, changed claims, info, deaths and vot
   assert.match(sheet, /- Dirk: dead, executed on day 1, ghost vote left\./);
   assert.match(sheet, /day 1: Ben nominated Dirk: 4 of 3 needed votes \(Anna, Ben, Clara, Eva\), enough to be executed\./);
   assert.match(sheet, /5 of 6 players are alive\./);
+});
+
+test('AI bots think the day through in private before talking more than their opening claim', async () => {
+  const log = [];
+  const { g, ids, rnd } = newGame(6, 5 * 77);
+  await play(g, new AiBots(sensibleModel(log), rnd), ids);
+  let checked = 0;
+  for (const when of new Set(g.chat.map((m) => m.when))) {
+    for (const id of new Set(g.chat.filter((m) => m.when === when).map((m) => m.from))) {
+      const p = g.player(id);
+      const mine = (l) => l.system.startsWith(`You are ${p.name},`) && l.system.includes(`It is ${when.toLowerCase()}.`);
+      const planned = log.findIndex((l) => l.question.startsWith(`It is the start of ${when.toLowerCase()}`) && l.system.startsWith(`You are ${p.name},`));
+      const talks = log.map((l, i) => (mine(l) && /"say"/.test(l.question) && !/"vote"/.test(l.question) ? i : -1)).filter((i) => i >= 0);
+      // Evil bots plan their story before their first message; good bots may open with their claim first.
+      const mustBeBefore = p.alignment === 'evil' ? talks[0] : talks[1];
+      if (mustBeBefore === undefined) continue;
+      assert.ok(planned >= 0 && planned < mustBeBefore, `${p.name} (${p.alignment}) planned in time on ${when}`);
+      checked++;
+    }
+  }
+  assert.ok(checked > 0, 'some bots talked enough to check');
+  assert.ok(log.some((l) => l.system.includes('Your plan for today, thought through in private this morning: I have thought it through.')));
+});
+
+test('once everyone has spoken, a bot makes its planned nomination even if the model forgets to', async () => {
+  const forgetful = sensibleModel();
+  const chat = forgetful.chat;
+  forgetful.chat = async (messages, opts) => {
+    const r = await chat(messages, opts);
+    return messages[1].content.includes('"say"') ? JSON.stringify({ say: 'Hmm.', nominate: 'none' }) : r;
+  };
+  const { g, ids, rnd } = newGame(6, 5 * 77);
+  const ai = new AiBots(forgetful, rnd);
+  let now = Date.now();
+  for (let i = 0; i < 200 && !(g.phase === 'day' && g.publicLog.some((l) => / nominates /.test(l.text))); i++) {
+    ai.step(g, ids, () => {}, (now += 60_000));
+    await new Promise((res) => setTimeout(res, 0));
+  }
+  assert.ok(g.publicLog.some((l) => / nominates /.test(l.text)), 'a bot nominated on day 1');
+});
+
+test("an evil AI bot is told who its teammates are, a good one isn't", async () => {
+  const { g, ids, rnd } = newGame(7, 7 * 77);
+  for (let i = 0; i < 50 && g.phase !== 'day'; i++) botStep(g, ids, rnd, Date.now());
+  const ai = new AiBots(sensibleModel(), rnd);
+  const demon = g.players.find((p) => g.teamOf(p) === 'demon');
+  const minion = g.players.find((p) => g.teamOf(p) === 'minion' && !p.believes);
+  const good = g.players.find((p) => p.alignment === 'good');
+  const teamLine = (p) => ai.situation(g, p.id).split('\n').find((l) => l.startsWith('Your evil team: ')) ?? '';
+  assert.ok(teamLine(minion).includes(`${demon.name} (your Demon)`), teamLine(minion));
+  assert.ok(teamLine(demon).includes(`${minion.name} (your Minion)`), teamLine(demon));
+  assert.doesNotMatch(ai.situation(g, good.id), /Your evil team/);
 });
