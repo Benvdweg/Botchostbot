@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { Game } from '../engine/game.js';
 import { loadCharacters } from '../tools/load-characters.js';
-import { AiBots, parseReply } from '../public/aiBots.js';
+import { AiBots, parseReply, factSheet } from '../public/aiBots.js';
 import { botStep } from '../public/bots.js';
 
 const characters = await loadCharacters(fileURLToPath(new URL('./fixtures/characters', import.meta.url)));
@@ -151,4 +151,36 @@ test('a question to the table gets an answer', async () => {
 test('replies are read even with extra text around the JSON', () => {
   assert.deepEqual(parseReply('Okay! {"vote": false} done'), { vote: false });
   assert.equal(parseReply('no json here'), null);
+});
+
+test('the fact sheet lists claims, clashes, changed claims, info, deaths and votes', () => {
+  const p = (id, name, alive = true, ghostVote = true) => ({ id, name, alive, ghostVote });
+  const view = {
+    you: { id: 'a' },
+    dayNumber: 2,
+    script: ['Washerwoman', 'Empath', 'Undertaker', 'Soldier', 'Imp'].map((name) => ({ name })),
+    players: [p('a', 'Anna'), p('b', 'Ben'), p('c', 'Clara'), p('d', 'Dirk', false), p('e', 'Eva'), p('f', 'Femke')],
+    chat: [
+      { when: 'Day 1', from: 'c', name: 'Clara', text: "I'm the Washerwoman. One of Femke or Eva is the Undertaker." },
+      { when: 'Day 1', from: 'e', name: 'Eva', text: 'I am the Empath, I got a 0.' },
+      { when: 'Day 1', from: 'b', name: 'Ben', text: "I'm the soldier!" },
+      { when: 'Day 2', from: 'e', name: 'Eva', text: "Fine, I'm the Washerwoman. Dirk was evil." },
+    ],
+    publicLog: [
+      { when: 'Day 1', text: 'Ben nominates Dirk.' },
+      { when: 'Day 1', text: '4 vote(s) to execute Dirk (Anna, Ben, Clara, Eva). Needed: 3.' },
+      { when: 'Day 1', text: 'Dirk is about to be executed.' },
+      { when: 'Day 1', text: 'Dirk is executed.' },
+      { when: 'Day 2', text: 'Nobody died in the night.' },
+    ],
+  };
+  const sheet = factSheet(view);
+  assert.match(sheet, /- Anna \(you\): alive\. has not said what character they are\. voted to execute Dirk \(day 1\)\./);
+  assert.match(sheet, /- Ben: alive\. claims the Soldier\./, 'claims are matched case-insensitively to the script');
+  assert.match(sheet, /- Eva: alive\. claims the Washerwoman \(changed claim: first the Empath\)/);
+  assert.match(sheet, /Clara: alive\. claims the Washerwoman\. said on day 1: "I'm the Washerwoman\. One of Femke or Eva is the Undertaker\."/);
+  assert.match(sheet, /Clash: Clara and Eva both claim the Washerwoman\./);
+  assert.match(sheet, /- Dirk: dead, executed on day 1, ghost vote left\./);
+  assert.match(sheet, /day 1: Ben nominated Dirk: 4 of 3 needed votes \(Anna, Ben, Clara, Eva\), enough to be executed\./);
+  assert.match(sheet, /5 of 6 players are alive\./);
 });

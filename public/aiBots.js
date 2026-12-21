@@ -32,6 +32,94 @@ const clean = (s) => String(s ?? '').trim().toLowerCase().replace(/^the\s+/, '')
 const byName = (items, name) => items.find((x) => clean(x.name) === clean(name)) ?? null;
 const mentions = (text, name) => new RegExp(`\\b${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(text);
 
+/**
+ * The character someone claims in a chat message: "I'm the Chef", "im the chef and I got a 1", "I am a Soldier".
+ * (The same function as claimedIn in engine/game.js, which this file can't import: keep them in step.)
+ */
+function claimedIn(text, names) {
+  const intro = /\bI(?:'|’)?m (?:the |a |an )?|\bI am (?:the |a |an )?/giu;
+  const lower = text.toLowerCase();
+  const sorted = [...names].sort((a, b) => b.length - a.length); // the longest name that fits wins
+  for (let m; (m = intro.exec(text));) {
+    const at = m.index + m[0].length;
+    const name = sorted.find((n) => lower.startsWith(n.toLowerCase(), at) && !/\p{L}/u.test(text[at + n.length] ?? ''));
+    if (name) return name;
+  }
+  return null;
+}
+// A message that passes on information about someone ("I learnt", "one of", "is the", "is evil" …).
+const INFO_RE = /\b(learn|learnt|learned|saw|see|found|showed?|shown|one of|is the|is a|is an|is not|isn't|registers?|pinged?|evil|good|demon|minion)\b/i;
+const quote = (text, max = 140) => `"${text.length > max ? `${text.slice(0, max - 1)}…` : text}"`;
+
+/**
+ * Everything public a careful player would keep track of, worked out from one seat's view (so it holds no
+ * secrets): who claims what (and who changed their claim), who passed on what information, deaths,
+ * nominations and votes, and the clashes between claims. Small models can't reliably dig this out of the chat.
+ */
+export function factSheet(v) {
+  const byId = Object.fromEntries(v.players.map((p) => [p.id, p]));
+  const byPlayerName = Object.fromEntries(v.players.map((p) => [p.name, p]));
+  const scriptNames = v.script.map((c) => c.name);
+  const day = (when) => when.replace(/^Day /, 'day ').replace(/^Night /, 'night ');
+
+  // Claims and information, from the chat.
+  const claims = {}; // id → [{ name, when }] in order
+  const info = {}; // id → messages that pass on information about others
+  const claimMsg = {}; // id → the message with their latest claim (it usually holds their information too)
+  for (const m of v.chat) {
+    if (!byId[m.from]) continue;
+    const name = claimedIn(m.text, scriptNames);
+    const list = (claims[m.from] ??= []);
+    if (name && list.at(-1)?.name !== name) { list.push({ name, when: m.when }); claimMsg[m.from] = m; }
+    const aboutOthers = v.players.some((p) => p.id !== m.from && mentions(m.text, p.name));
+    if (aboutOthers && INFO_RE.test(m.text)) (info[m.from] ??= []).push(m);
+  }
+
+  // Deaths, nominations and votes, from the public log.
+  const death = {};
+  const nominations = [];
+  const votedFor = {}; // id → ['Bot0 (day 1)', …]
+  let open = null;
+  for (const l of v.publicLog) {
+    let x;
+    if ((x = l.text.match(/^(.+) died in the night\.$/)) && byPlayerName[x[1]]) death[byPlayerName[x[1]].id] = `killed during ${day(l.when).replace('day', 'night')}`; // announced at dawn of day N: night N
+    else if ((x = l.text.match(/^(.+) is executed\.$/)) && byPlayerName[x[1]]) death[byPlayerName[x[1]].id] = `executed on ${day(l.when)}`;
+    else if ((x = l.text.match(/^(.+) dies\.$/)) && byPlayerName[x[1]]) death[byPlayerName[x[1]].id] ??= `died on ${day(l.when)}`;
+    else if ((x = l.text.match(/^(.+) nominates (.+)\.$/))) nominations.push((open = { when: l.when, by: x[1], of: x[2], text: `${x[1]} nominated ${x[2]}` }));
+    else if ((x = l.text.match(/^(\d+) vote\(s\) to execute (.+?)(?: \((.+)\))?\. Needed: (\d+)\.$/)) && open) {
+      open.text += `: ${x[1]} of ${x[4]} needed votes${x[3] ? ` (${x[3]})` : ''}`;
+      for (const n of x[3]?.split(', ') ?? []) if (byPlayerName[n]) (votedFor[byPlayerName[n].id] ??= []).push(`${x[2]} (${day(l.when)})`);
+    } else if (/is about to be executed\.$/.test(l.text) && open) open.text += ', enough to be executed';
+    else if (/^Tie/.test(l.text) && open) open.text += ', a tie so nobody is up for execution';
+  }
+
+  const lines = ['Fact sheet (what everyone at the table can know):'];
+  for (const p of v.players) {
+    const bits = [p.alive ? 'alive' : `dead, ${death[p.id] ?? 'died'}${p.ghostVote ? ', ghost vote left' : ', ghost vote used'}`];
+    const said = claims[p.id] ?? [];
+    if (said.length) bits.push(`claims the ${said.at(-1).name}${said.length > 1 ? ` (changed claim: first ${said.slice(0, -1).map((s) => `the ${s.name}`).join(', then ')})` : ''}`);
+    else bits.push('has not said what character they are');
+    const told = [claimMsg[p.id], ...(info[p.id] ?? []).filter((m) => m !== claimMsg[p.id]).slice(-1)].filter(Boolean);
+    for (const m of told) bits.push(`said on ${day(m.when)}: ${quote(m.text)}`);
+    if (votedFor[p.id]?.length) bits.push(`voted to execute ${votedFor[p.id].slice(-4).join(', ')}`);
+    lines.push(`- ${p.name}${p.id === v.you.id ? ' (you)' : ''}: ${bits.join('. ')}.`);
+  }
+
+  const holders = {};
+  for (const [id, said] of Object.entries(claims)) if (said.length) (holders[said.at(-1).name] ??= []).push(byId[id].name);
+  const clashes = Object.entries(holders).filter(([, who]) => who.length > 1);
+  for (const [character, who] of clashes) {
+    lines.push(`Clash: ${who.join(' and ')} ${who.length === 2 ? 'both' : 'all'} claim the ${character}. At most one of them is telling the truth (the others lie, or are drunk or mad).`);
+  }
+  if (nominations.length) {
+    const recent = nominations.filter((n) => n.when === nominations.at(-1).when || n.when === `Day ${v.dayNumber - 1}`);
+    lines.push('Nominations:', ...recent.map((n) => `- ${day(n.when)}: ${n.text}.`));
+  }
+  const alive = v.players.filter((p) => p.alive).length;
+  lines.push(`${alive} of ${v.players.length} players are alive.${alive <= 4 ? ` Evil wins when only 2 are left, so ${alive === 3 ? 'today\'s execution decides the game' : 'executing the wrong player now is dangerous'}.` : ''}`);
+  return lines.join('\n');
+}
+
 export class AiBots {
   /** brain: { ready, chat(messages, { maxTokens, still }) → Promise<string> } (see brain.js) */
   constructor(brain, rnd = Math.random) {
@@ -133,15 +221,16 @@ export class AiBots {
     if (me.alignment === 'evil') {
       const bluff = me.bluff?.character ? v.script.find((x) => x.id === me.bluff.character)?.name : null;
       lines.push(`You are EVIL. Never admit it. Protect your team, get good players executed, and keep the Demon alive.${bluff ? ` Pretend to be the ${bluff} and make up believable information for it; always claim the ${bluff}, never another character.` : ''}`);
+      lines.push('Use the fact sheet to pick good players to frame (a clash or a changed claim is easy to point at), and make your story fit what you already said.');
       lines.push(`Never say anything only your real character (the ${c.name}) could know or do, and never mention your teammates as evil: that would give you away.`);
     } else {
-      lines.push('You are GOOD. Find the Demon. Share what you learned, compare everyone\'s claims, and vote to execute players you believe are evil.');
+      lines.push('You are GOOD. Find the Demon. Share what you learned, check it against the fact sheet (clashing claims, changed claims, info that points at someone, who voted for whom), and vote to execute players you believe are evil. Waiting for proof loses: a day without an execution is a free night for the Demon, so most days the town should execute its best suspect, even without certainty.');
     }
-    lines.push(`Seats, clockwise: ${v.players.map((p) => `${p.name}${p.id === id ? ' (you)' : ''}${p.alive ? '' : ` (dead${p.ghostVote ? ', ghost vote left' : ''})`}`).join(', ')}.`);
+    lines.push(`Seats, clockwise: ${v.players.map((p) => p.name).join(', ')}.`, factSheet(v));
     const notes = game.data.aiNotes?.[id];
     if (notes) lines.push(`Your private notes from earlier: ${notes}`);
     if (me.inbox.length) lines.push('What you learned in secret:', ...me.inbox.slice(-12).map((m) => `- ${m.when}: ${m.text}`));
-    if (v.publicLog.length) lines.push('What happened in public:', ...v.publicLog.slice(-14).map((l) => `- ${l.when}: ${l.text}`));
+    if (v.publicLog.length) lines.push('What happened in public:', ...v.publicLog.slice(-8).map((l) => `- ${l.when}: ${l.text}`));
     if (v.chat.length) lines.push('Table talk, latest last:', ...v.chat.slice(-20).map((m) => `${m.name}: ${m.text}`));
     if (v.day) {
       const names = (ids) => ids.map((pid) => v.players.find((p) => p.id === pid)?.name).filter(Boolean).join(', ') || 'nobody';

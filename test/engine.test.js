@@ -255,3 +255,18 @@ test('day timer: time per day, shown in the view, time can be added, time up end
   assert.equal(free.viewFor('p2').day.timeLeft, null, 'no time limit by default');
   assert.throws(() => free.addDayTime(60_000), /no time limit/);
 });
+
+test('claims are found anywhere in a message, not only when the sentence ends after the name', async () => {
+  const { claimedIn } = await import('../engine/game.js');
+  const names = ['Chef', 'Fortune Teller', 'Lookout', 'Soldier', 'Imp'];
+  const cases = {
+    "I'm the Lookout and I noticed Clara isn't a Minion": 'Lookout',
+    'im the chef': 'Chef',
+    'I am a Soldier!': 'Soldier',
+    "I'm the Fortune Teller, I got a yes on Ben": 'Fortune Teller',
+    "I'm the Imperial guard": null,
+    "I'm not sure yet": null,
+    "I'm thinking. I am the soldier": 'Soldier',
+  };
+  for (const [text, want] of Object.entries(cases)) assert.equal(claimedIn(text, names), want, text);
+});

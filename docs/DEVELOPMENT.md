@@ -109,6 +109,9 @@ Rules:
 - **AI bots** (`public/aiBots.js`, model in `public/brain.js`): what the model is told is built **only from
   `game.viewFor(botId)`**, never from the game object itself, so a model can't learn another seat's secrets.
   There's a test for this.
+- Don't make the model dig facts out of the chat: work them out in code and give them to it. `factSheet(view)`
+  lists claims (and changed claims), each player's info, deaths, nominations, votes and clashing claims.
+  Small models are bad at bookkeeping but fine at talking about a list.
 - Every AI decision has a **fallback** to the simple bot (`bots.js`) for when the model fails, is too slow or
   answers nonsense. Check whether the question still matters (`still()`) before acting on a late answer.
 - Models only ever run on the host's own computer (in the browser or a local app). No online AI services
@@ -186,4 +189,5 @@ Things we know are not as they should be. Fix them when touching that code; add 
 | Mayor + Vortox on the same day: winner depends on seat order. | `engine/game.js` (`checkWin`) | Needs a rules decision: which win condition goes first. |
 | Room codes are 4 letters on a public PeerJS server. | `public/net.js` | Accepted: easy to type. Anyone who guesses a code can join an open lobby. |
 | AI bot prompts are tuned on **one model** (Qwen 2.5 14B via Ollama) over one day of play; the automated tests use a fake model. | `public/aiBots.js` | Smaller models (3B in the browser) may still leak evil secrets or talk about themselves in the third person. Tune with more real games, especially later days and the browser models. |
+| `claimedIn` (recognising "I'm the Chef" in chat) exists twice: in `engine/game.js` and in `public/aiBots.js`. | `engine/game.js`, `public/aiBots.js` | `public/` can't import `engine/` in both the tests and the built site (different paths). Keep them the same, or give `public/` and `engine/` one shared import path. |
 | The in-browser model engine (WebLLM 0.2.x) loads from a CDN (esm.run). | `public/brain.js` | Needs internet the first time; a CDN outage breaks the in-browser mode (the local app mode still works). |

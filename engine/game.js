@@ -8,8 +8,22 @@ import { GameError } from './errors.js';
 
 export { GameError };
 
-// "I'm the Chef", "im the chef", "I am the Chef!" …
-const CLAIM_RE = /\bI(?:'|’)?m the ([\p{L}' -]+?)(?:[.!,?]|$)|\bI am the ([\p{L}' -]+?)(?:[.!,?]|$)/iu;
+/**
+ * The character someone claims in a chat message: "I'm the Chef", "im the chef and I got a 1", "I am a Soldier".
+ * names: the character names that count. Returns the name as written in names, or null.
+ * (The same function is in public/aiBots.js, which can't import this file: keep them in step.)
+ */
+export function claimedIn(text, names) {
+  const intro = /\bI(?:'|’)?m (?:the |a |an )?|\bI am (?:the |a |an )?/giu;
+  const lower = text.toLowerCase();
+  const sorted = [...names].sort((a, b) => b.length - a.length); // the longest name that fits wins
+  for (let m; (m = intro.exec(text));) {
+    const at = m.index + m[0].length;
+    const name = sorted.find((n) => lower.startsWith(n.toLowerCase(), at) && !/\p{L}/u.test(text[at + n.length] ?? ''));
+    if (name) return name;
+  }
+  return null;
+}
 
 export class Game {
   /**
@@ -729,11 +743,10 @@ export class Game {
   /** Who claimed which character in the table talk ("I'm the Chef"): { playerId: characterId }, the last claim counts. */
   claims() {
     const out = {};
+    const ids = Object.fromEntries(Object.keys(this.defs).map((k) => [this.defs[k].name, k]));
     for (const m of this.chat ?? []) {
-      const c = m.text.match(CLAIM_RE);
-      const said = (c?.[1] ?? c?.[2])?.trim().toLowerCase();
-      const id = said && Object.keys(this.defs).find((k) => this.defs[k].name.toLowerCase() === said);
-      if (id) out[m.from] = id;
+      const name = claimedIn(m.text, Object.keys(ids));
+      if (name) out[m.from] = ids[name];
     }
     return out;
   }
