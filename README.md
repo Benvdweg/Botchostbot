@@ -29,9 +29,10 @@ Everyone sits together and talks as usual. The phones do the Storyteller's job:
   question, or accuse it) and keeps private notes on who it suspects. It runs on the host's computer; nothing goes online.
   * *In this browser*: pick a model (Qwen 2.5 3B is the default, about 2.5 GB). It downloads once, then the
     browser keeps it. Needs Chrome or Edge on a computer with a reasonable graphics card (WebGPU).
-  * *From a local app*: run [Ollama](https://ollama.com) (`ollama pull qwen2.5:7b`) or LM Studio and enter
-    its address (Ollama: `http://localhost:11434/v1`, LM Studio: `http://localhost:1234/v1`). Bigger models
-    play better. On the GitHub Pages site, let the app accept the site: Ollama needs
+  * *From a local app*: run [Ollama](https://ollama.com) (`ollama pull qwen2.5:14b`, about 9 GB; with less than
+    12 GB of graphics memory use `qwen2.5:7b`) or LM Studio and enter its address (Ollama:
+    `http://localhost:11434/v1`, LM Studio: `http://localhost:1234/v1`), then pick a model from the list.
+    Bigger models play better; 14B answers in about 3 seconds on a recent graphics card. On the GitHub Pages site, let the app accept the site: Ollama needs
     `OLLAMA_ORIGINS=https://beppep.github.io`, LM Studio needs CORS switched on; the browser may also ask
     to allow access to local devices.
   * If the model is still loading, fails or answers nonsense, the simple bots play for it, so the game never stalls.

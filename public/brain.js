@@ -12,7 +12,7 @@ export const BROWSER_MODELS = [
   { id: 'Llama-3.2-3B-Instruct-q4f16_1-MLC', label: 'Llama 3.2 3B · 2.3 GB' },
   { id: 'Qwen2.5-7B-Instruct-q4f16_1-MLC', label: 'Qwen 2.5 7B · 5.1 GB · needs a strong graphics card' },
 ];
-export const LOCAL_DEFAULTS = { url: 'http://localhost:11434/v1', model: 'qwen2.5:7b' };
+export const LOCAL_DEFAULTS = { url: 'http://localhost:11434/v1', model: 'qwen2.5:14b' };
 
 const WEBLLM_URL = 'https://esm.run/@mlc-ai/web-llm@0.2'; // pinned to 0.2.x: a new major version could change the API
 

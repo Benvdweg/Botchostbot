@@ -185,5 +185,5 @@ Things we know are not as they should be. Fix them when touching that code; add 
 | Simplified rules (no human Storyteller): Pixie madness = chat claim, Fisherman advice, Doomsayer victim, Klutz not forced, Lunatic has no bluff panel. | `characters/` | Fine for now; revisit if players find them unfair. |
 | Mayor + Vortox on the same day: winner depends on seat order. | `engine/game.js` (`checkWin`) | Needs a rules decision: which win condition goes first. |
 | Room codes are 4 letters on a public PeerJS server. | `public/net.js` | Accepted: easy to type. Anyone who guesses a code can join an open lobby. |
-| AI bots are tested with a **fake model** only; the prompts are not tuned on real models yet. | `public/aiBots.js` | Small models may play poorly or talk oddly. Play a few games with a real model and tune the prompts. |
+| AI bot prompts are tuned on **one model** (Qwen 2.5 14B via Ollama) over one day of play; the automated tests use a fake model. | `public/aiBots.js` | Smaller models (3B in the browser) may still leak evil secrets or talk about themselves in the third person. Tune with more real games, especially later days and the browser models. |
 | The in-browser model engine (WebLLM 0.2.x) loads from a CDN (esm.run). | `public/brain.js` | Needs internet the first time; a CDN outage breaks the in-browser mode (the local app mode still works). |

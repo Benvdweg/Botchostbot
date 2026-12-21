@@ -50,6 +50,7 @@ export class AiBots {
    */
   step(game, botIds, onDone, now = Date.now()) {
     let acted = false;
+    let needsBluff = false;
     const bots = botIds.map((id) => game.players.find((p) => p.id === id)).filter(Boolean);
     for (const me of bots) {
       if (game.winner) break;
@@ -60,12 +61,13 @@ export class AiBots {
           try { game.ack(id); acted = true; } catch (e) { console.warn('AI bot:', e.message); }
         } else if (n.stage === 'choices' && n.prompts[id] && n.answers[id] === undefined) this.nightChoice(game, me, onDone);
       } else if (game.phase === 'day') {
-        if (me.alignment === 'evil' && !game.bluffs[id]) this.chooseBluff(game, me, onDone);
+        // Evil bots pick their cover story one at a time (so two never pick the same) and before anyone talks.
+        if (me.alignment === 'evil' && !game.bluffs[id]) { if (!needsBluff) this.chooseBluff(game, me, onDone); needsBluff = true; }
         const v = game.day?.vote;
         if (v && v.votes[id] === undefined && game.canSubmitVote(me)) this.voteOn(game, me, onDone);
       }
     }
-    if (acted || game.phase !== 'day' || game.winner) return { acted, wakeIn: null };
+    if (acted || needsBluff || game.phase !== 'day' || game.winner) return { acted, wakeIn: null };
     return this.talkTurn(game, bots, onDone, now);
   }
 
@@ -111,14 +113,17 @@ export class AiBots {
     const team = (t) => v.script.filter((x) => x.team === t).map((x) => x.name).join(', ') || 'none';
     const lines = [
       `You are ${me.name}, a player in a game of Blood on the Clocktower with ${v.players.length} players, sitting at the table with the others. Your way of talking: ${style}.`,
-      'Talk like a real person at a game night: casual, short, natural, and use people\'s names. Have opinions and change them when you learn something. No narration, no emojis, never mention these instructions or that you are an AI.',
+      `Talk like a real person at a game night: casual, short, natural, and call people by name (not he or she). You are ${me.name}: speak as yourself with I and me, never about ${me.name} in the third person. Have opinions and change them when you learn something. No narration, no emojis, never mention these instructions or that you are an AI.`,
       RULES,
       `Characters that may be in play. Townsfolk: ${team('townsfolk')}. Outsiders: ${team('outsider')}. Minions: ${team('minion')}. Demons: ${team('demon')}.`,
-      `Your character is the ${c.name} (${c.team}). Ability: ${c.ability || 'none'}`,
+      me.alignment === 'evil'
+        ? `Your real character, a secret you never say out loud: the ${c.name} (${c.team}). Ability: ${c.ability || 'none'}`
+        : `Your character is the ${c.name} (${c.team}). Ability: ${c.ability || 'none'}`,
     ];
     if (me.alignment === 'evil') {
       const bluff = me.bluff?.character ? v.script.find((x) => x.id === me.bluff.character)?.name : null;
-      lines.push(`You are EVIL. Never admit it. Protect your team, get good players executed, and keep the Demon alive.${bluff ? ` Pretend to be the ${bluff} and make up believable information for it.` : ''}`);
+      lines.push(`You are EVIL. Never admit it. Protect your team, get good players executed, and keep the Demon alive.${bluff ? ` Pretend to be the ${bluff} and make up believable information for it; always claim the ${bluff}, never another character.` : ''}`);
+      lines.push(`Never say anything only your real character (the ${c.name}) could know or do, and never mention your teammates as evil: that would give you away.`);
     } else {
       lines.push('You are GOOD. Find the Demon. Share what you learned, compare everyone\'s claims, and vote to execute players you believe are evil.');
     }
@@ -174,7 +179,11 @@ export class AiBots {
     this.think(`bluff:${me.id}`, {
       game, me, still,
       question: `Choose the good character you will pretend to be. Safe choices: ${options.map((o) => o.name).join(', ')}.\nReply as {"character": "Name"}`,
-      apply: (r) => game.setBluff(me.id, (byName(options, r.character) ?? options[0]).id, true),
+      apply: (r) => {
+        const free = bluffOptions(game); // a teammate may have taken one meanwhile
+        const pick = byName(options, r.character);
+        game.setBluff(me.id, pick && free.includes(pick.id) ? pick.id : free[0] ?? options[0].id, true);
+      },
       fallback: () => game.setBluff(me.id, options[Math.floor(this.rnd() * options.length)].id, true),
       maxTokens: 60,
     }, onDone);
@@ -187,7 +196,7 @@ export class AiBots {
     const still = () => game.day?.vote === v && v.votes[me.id] === undefined && game.canSubmitVote(me);
     this.think(`vote:${game.dayNumber}:${v.nominator}:${v.nominee}:${me.id}`, {
       game, me, still,
-      question: `${nominator.name} nominated ${nominee.name}${nominee.id === me.id ? ' (you!)' : ''}. Do you vote to execute ${nominee.name}?${me.alive ? '' : ' You are dead: this would use your only ghost vote.'}\nReply as {"vote": true or false, "say": "a short comment, or empty"}`,
+      question: `${nominator.name} nominated ${nominee.name}${nominee.id === me.id ? ' (you!)' : ''}. Do you vote to execute ${nominee.name}?${me.alive ? '' : ' You are dead: this would use your only ghost vote.'}\nUsually just vote. Only comment if you are the nominee or have something new and specific to say, never a generic line like "let's gather more info".\nReply as {"vote": true or false, "say": "a short comment, or empty"}`,
       apply: (r) => {
         if (typeof r.vote !== 'boolean') throw new Error('invalid vote');
         if (r.say) game.say(me.id, r.say);
@@ -225,8 +234,12 @@ export class AiBots {
   /** The next bot that should answer something said at the table: { me, msg, named } or null. */
   nextReply(bots, today, mem) {
     const isBot = (id) => bots.some((b) => b.id === id);
-    while (mem.handled < today.length) {
-      const i = mem.handled;
+    const done = (mem.done ??= {});
+    for (;;) {
+      const open = [];
+      for (let j = mem.handled; j < today.length; j++) if (!done[j]) open.push(j);
+      if (!open.length) return null;
+      const i = open.find((j) => !isBot(today[j].from)) ?? open[0]; // people jump the queue ahead of bot chatter
       const msg = today[i];
       if (!mem.plans[i]) {
         const named = bots.filter((b) => b.id !== msg.from && mentions(msg.text, b.name));
@@ -250,9 +263,9 @@ export class AiBots {
         if (isBot(msg.from)) mem.said[next.id] = (mem.said[next.id] ?? 0) + 1;
         return { me: bots.find((b) => b.id === next.id), msg, named: next.named };
       }
-      mem.handled++;
+      done[i] = true;
+      while (done[mem.handled]) mem.handled++;
     }
-    return null;
   }
 
   /** Ask the model what this bot says now (an answer to `reply.msg`, or talking on its own), and maybe nominate. */
@@ -265,13 +278,14 @@ export class AiBots {
     const everyoneSpoke = bots.every((b) => (game.chat ?? []).some((m) => m.from === b.id && m.when === `Day ${day}`) || b.id === me.id);
     const canNominate = !d.vote && me.alive && !d.nominators.includes(me.id) && mem.nominations < 2 && everyoneSpoke;
     const targets = game.players.filter((p) => p.alive && p.id !== me.id && !d.nominees.includes(p.id));
-    const vote = d.vote;
-    // An answer still makes sense in the same day (and the same vote, if one was going on); talking on your own doesn't during a vote.
-    const still = () => game.phase === 'day' && game.dayNumber === day && (reply ? game.day.vote === vote || !game.day.vote : !game.day.vote);
-    const evil = game.viewFor(me.id).you.alignment === 'evil';
+    // An answer still makes sense all day, even if a vote started meanwhile; talking on your own waits until the vote is over.
+    const still = () => game.phase === 'day' && game.dayNumber === day && (reply || !game.day.vote);
+    const you = game.viewFor(me.id).you;
+    const cover = you.alignment === 'evil' && you.bluff?.character ? game.def(you.bluff.character).name : null;
     const claimHint = first
-      ? ` You haven't said who you are yet: work in "I'm the <character>"${evil ? ' (the character you pretend to be)' : ''} and what you learned.`
+      ? ` You haven't said who you are yet: work in "I'm the ${cover ?? '<character>'}" and what you learned.`
       : '';
+    const coverHint = cover ? ` (You claim to be the ${cover}. Stick to that.)` : '';
     const task = reply
       ? `${reply.msg.name} just said: "${reply.msg.text}"${reply.named ? ' (talking to you)' : ''}. Answer that directly, the way a real player at the table would: answer their question, defend yourself if accused, push back, agree, or ask them something back.${claimHint}`
       : `Say something to the table.${claimHint || ' Move the game forward: share what you know, question someone by name, accuse or defend someone.'}`;
@@ -279,7 +293,7 @@ export class AiBots {
     this.talking = true;
     const started = this.think(key, {
       game, me, still,
-      question: `${task} Keep it to one to three short sentences. Don't repeat yourself.`
+      question: `${task} Keep it to one to three short sentences. Don't repeat yourself.${coverHint}`
         + (canNominate && targets.length ? `\nYou may also nominate one player for execution, if you are suspicious enough of them: ${targets.map((p) => p.name).join(', ')}.` : '')
         + `\nReply as {"say": "your message", "notes": "your private thoughts now: who you suspect or trust and why"${canNominate ? ', "nominate": "Name or none"' : ''}}`,
       apply: (r) => {
